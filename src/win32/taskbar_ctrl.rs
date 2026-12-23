@@ -1976,6 +1976,14 @@ pub fn focus_hwnd_force(hwnd: HWND) {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
         let _ = AllowSetForegroundWindow(ASFW_ANY);
+        // Windows refuses SetForegroundWindow to a process that does not own
+        // the foreground (the Notch never takes focus on click). An injected
+        // no-op mouse input lifts that lock (same workaround as PowerToys).
+        let nudge = INPUT {
+            r#type: windows::Win32::UI::Input::KeyboardAndMouse::INPUT_MOUSE,
+            ..Default::default()
+        };
+        let _ = SendInput(&[nudge], size_of::<INPUT>() as i32);
         let fg = GetForegroundWindow();
         let fg_thread = if !fg.is_invalid() {
             GetWindowThreadProcessId(fg, None)
@@ -1991,6 +1999,19 @@ pub fn focus_hwnd_force(hwnd: HWND) {
             && target_thread != cur_thread
             && target_thread != fg_thread
             && AttachThreadInput(cur_thread, target_thread, true).as_bool();
+        // Raise above every normal window (borderless apps included) without
+        // leaving it always-on-top.
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(
+            hwnd,
+            windows::Win32::UI::WindowsAndMessaging::HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            flags,
+        );
         SwitchToThisWindow(hwnd, true);
         let _ = BringWindowToTop(hwnd);
         let _ = SetForegroundWindow(hwnd);
