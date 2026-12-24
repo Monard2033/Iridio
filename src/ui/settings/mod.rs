@@ -407,6 +407,7 @@ pub(super) enum BoolField {
     HigherContrast,
     ReduceMotion,
     KeepNoticesLonger,
+    EyeCare,
     HiddenUntilHover,
     OrbitButtons,
     ReverseScroll,
@@ -1487,6 +1488,12 @@ impl SettingsInner {
                         BoolField::ReduceMotion => s.config.reduce_motion = !s.config.reduce_motion,
                         BoolField::KeepNoticesLonger => {
                             s.config.keep_notices_longer = !s.config.keep_notices_longer;
+                        }
+                        BoolField::EyeCare => {
+                            s.config.eye_care_enabled = !s.config.eye_care_enabled;
+                            s.eye_care_elapsed_sec = 0;
+                            s.eye_care_break_remaining_sec = 0;
+                            s.dirty_island = true;
                         }
                         BoolField::HiddenUntilHover => {
                             s.config.hidden_until_hover = !s.config.hidden_until_hover;

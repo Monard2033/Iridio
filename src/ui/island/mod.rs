@@ -296,6 +296,14 @@ pub(super) enum HitAction {
     TimerToggle,
     TimerReset,
     TimerPreset(u32),
+    /// Alarm editor: shift the draft time by N minutes.
+    AlarmAdjust(i32),
+    /// Schedule the draft time as a new alarm.
+    AlarmAdd,
+    /// Delete one alarm (by its `at_ms`).
+    AlarmRemove(i64),
+    /// Delete every pending alarm.
+    AlarmClearAll,
     ToggleEyeCare,
     // System
     SysSelectSubTab(SysSubTab),
@@ -3724,6 +3732,63 @@ impl IslandInner {
                     s.timer.set_preset(secs);
                     s.dirty_island = true;
                     s.dirty_taskbar = true;
+                }
+            }
+            HitAction::AlarmAdjust(delta) => {
+                if let Ok(mut s) = self.state.lock() {
+                    s.timer.alarm_adjust(delta);
+                    s.dirty_island = true;
+                }
+            }
+            HitAction::AlarmAdd => {
+                let saved = if let Ok(mut s) = self.state.lock() {
+                    let now = chrono::Local::now();
+                    let added = s.timer.alarm_add_from_draft(now);
+                    if added {
+                        let draft = s.timer.alarm_draft_min.unwrap_or(20 * 60);
+                        let at = crate::state::next_alarm_occurrence_ms(now, draft);
+                        let eta = crate::state::alarm_eta_label(at - now.timestamp_millis());
+                        s.push_notice(
+                            format!("Alarm set · {:02}:{:02}", draft / 60, draft % 60),
+                            format!("Rings {eta}"),
+                            None,
+                            crate::state::NoticeKind::Success,
+                        );
+                    }
+                    s.dirty_island = true;
+                    s.dirty_taskbar = true;
+                    added.then(|| s.timer.alarms.clone())
+                } else {
+                    None
+                };
+                if let Some(alarms) = saved {
+                    crate::services::timer::save_alarms(&alarms);
+                }
+            }
+            HitAction::AlarmRemove(at_ms) => {
+                let saved = if let Ok(mut s) = self.state.lock() {
+                    s.timer.alarm_remove(at_ms);
+                    s.dirty_island = true;
+                    s.dirty_taskbar = true;
+                    Some(s.timer.alarms.clone())
+                } else {
+                    None
+                };
+                if let Some(alarms) = saved {
+                    crate::services::timer::save_alarms(&alarms);
+                }
+            }
+            HitAction::AlarmClearAll => {
+                let saved = if let Ok(mut s) = self.state.lock() {
+                    s.timer.alarms.clear();
+                    s.dirty_island = true;
+                    s.dirty_taskbar = true;
+                    Some(Vec::new())
+                } else {
+                    None
+                };
+                if let Some(alarms) = saved {
+                    crate::services::timer::save_alarms(&alarms);
                 }
             }
             HitAction::ToggleEyeCare => {

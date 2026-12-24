@@ -400,6 +400,60 @@ pub enum TimerMode {
     Countdown,
     Pomodoro,
     Stopwatch,
+    /// Manual wall-clock alarms ("ring at 20:00").
+    Alarm,
+}
+
+/// One manual alarm, stored as an absolute local wall-clock instant.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Alarm {
+    pub at_ms: i64,
+    #[serde(default)]
+    pub label: String,
+}
+
+impl Alarm {
+    /// "20:00", or "Tue 20:00" when it is not today.
+    pub fn short_label(&self, now: chrono::DateTime<Local>) -> String {
+        use chrono::TimeZone;
+        match Local.timestamp_millis_opt(self.at_ms).single() {
+            Some(t) if t.date_naive() == now.date_naive() => t.format("%H:%M").to_string(),
+            Some(t) if t.date_naive() == now.date_naive().succ_opt().unwrap_or(now.date_naive()) => {
+                t.format("Tmrw %H:%M").to_string()
+            }
+            Some(t) => t.format("%a %H:%M").to_string(),
+            None => "--:--".to_string(),
+        }
+    }
+}
+
+/// Next local instant (ms) with the given minute-of-day, strictly after `now`.
+pub fn next_alarm_occurrence_ms(now: chrono::DateTime<Local>, minute_of_day: u16) -> i64 {
+    let m = u32::from(minute_of_day % (24 * 60));
+    let today = now.date_naive();
+    for day in [today, today.succ_opt().unwrap_or(today)] {
+        if let Some(t) = day
+            .and_hms_opt(m / 60, m % 60, 0)
+            .and_then(|nt| nt.and_local_timezone(Local).earliest())
+        {
+            if t > now {
+                return t.timestamp_millis();
+            }
+        }
+    }
+    now.timestamp_millis() + 24 * 3600 * 1000
+}
+
+/// "in 4h 12m" / "in 7m" / "now".
+pub fn alarm_eta_label(ms_left: i64) -> String {
+    let mins = (ms_left.max(0) + 59_999) / 60_000;
+    if mins <= 0 {
+        "now".to_string()
+    } else if mins < 60 {
+        format!("in {mins}m")
+    } else {
+        format!("in {}h {:02}m", mins / 60, mins % 60)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -428,6 +482,12 @@ pub struct TimerState {
     pub elapsed_sec: u32,
     pub pomodoro_phase: PomodoroPhase,
     pub pomodoro_completed: u32,
+    /// Pending manual alarms, soonest first.
+    pub alarms: Vec<Alarm>,
+    /// Alarm-mode editor value: minute of day (0..1440). None until first opened.
+    pub alarm_draft_min: Option<u16>,
+    /// Just-scheduled alarm (`at_ms`) and when to stop highlighting it.
+    pub alarm_flash: Option<(i64, Instant)>,
 }
 
 impl Default for TimerState {
@@ -440,6 +500,9 @@ impl Default for TimerState {
             elapsed_sec: 0,
             pomodoro_phase: PomodoroPhase::Focus,
             pomodoro_completed: 0,
+            alarms: Vec::new(),
+            alarm_draft_min: None,
+            alarm_flash: None,
         }
     }
 }
@@ -467,7 +530,69 @@ impl TimerState {
                 self.total_sec = 0;
                 self.remaining_sec = 0;
             }
+            TimerMode::Alarm => {
+                self.total_sec = 0;
+                self.remaining_sec = 0;
+                if self.alarm_draft_min.is_none() {
+                    use chrono::Timelike;
+                    let now = Local::now();
+                    // One hour from now, rounded up to the next 5 minutes.
+                    let mins = now.hour() * 60 + now.minute() + 60;
+                    let rounded = mins.div_ceil(5) * 5;
+                    self.alarm_draft_min = Some((rounded % (24 * 60)) as u16);
+                }
+            }
         }
+    }
+
+    /// Move the alarm editor by `delta` minutes (wraps around midnight).
+    pub fn alarm_adjust(&mut self, delta: i32) {
+        let cur = i32::from(self.alarm_draft_min.unwrap_or(20 * 60));
+        let next = (cur + delta).rem_euclid(24 * 60);
+        self.alarm_draft_min = Some(next as u16);
+    }
+
+    /// Schedule the editor's time; returns false if that alarm already exists.
+    pub fn alarm_add_from_draft(&mut self, now: chrono::DateTime<Local>) -> bool {
+        let at_ms = next_alarm_occurrence_ms(now, self.alarm_draft_min.unwrap_or(20 * 60));
+        if self.alarms.iter().any(|a| a.at_ms == at_ms) {
+            return false;
+        }
+        self.alarms.push(Alarm {
+            at_ms,
+            label: String::new(),
+        });
+        self.alarms.sort_by_key(|a| a.at_ms);
+        self.alarm_flash = Some((at_ms, Instant::now() + Duration::from_secs(4)));
+        true
+    }
+
+    pub fn alarm_remove(&mut self, at_ms: i64) {
+        self.alarms.retain(|a| a.at_ms != at_ms);
+        if self.alarm_flash.map(|(f, _)| f == at_ms).unwrap_or(false) {
+            self.alarm_flash = None;
+        }
+    }
+
+    /// The alarm the editor's current time would create, if it is already scheduled.
+    pub fn draft_alarm_scheduled(&self, now: chrono::DateTime<Local>) -> Option<i64> {
+        let at = next_alarm_occurrence_ms(now, self.alarm_draft_min.unwrap_or(20 * 60));
+        self.alarms.iter().find(|a| a.at_ms == at).map(|a| a.at_ms)
+    }
+
+    /// `at_ms` of the alarm still inside its "just set" highlight window.
+    pub fn alarm_flash_active(&self) -> Option<i64> {
+        self.alarm_flash
+            .filter(|(_, until)| Instant::now() < *until)
+            .map(|(at, _)| at)
+    }
+
+    /// Remove and return every alarm due at `now_ms`.
+    pub fn take_due_alarms(&mut self, now_ms: i64) -> Vec<Alarm> {
+        let (due, keep): (Vec<Alarm>, Vec<Alarm>) =
+            std::mem::take(&mut self.alarms).into_iter().partition(|a| a.at_ms <= now_ms);
+        self.alarms = keep;
+        due
     }
 
     pub fn set_preset(&mut self, seconds: u32) {
@@ -496,6 +621,7 @@ impl TimerState {
             TimerMode::Stopwatch => {
                 self.remaining_sec = 0;
             }
+            TimerMode::Alarm => {}
         }
     }
 
@@ -505,6 +631,7 @@ impl TimerState {
             return None;
         }
         match self.mode {
+            TimerMode::Alarm => None,
             TimerMode::Stopwatch => {
                 self.elapsed_sec = self.elapsed_sec.saturating_add(1);
                 None
@@ -551,9 +678,13 @@ impl TimerState {
     }
 
     pub fn formatted_time(&self) -> String {
+        if self.mode == TimerMode::Alarm {
+            let m = self.alarm_draft_min.unwrap_or(20 * 60);
+            return format!("{:02}:{:02}", m / 60, m % 60);
+        }
         let secs = match self.mode {
             TimerMode::Stopwatch => self.elapsed_sec,
-            TimerMode::Countdown | TimerMode::Pomodoro => self.remaining_sec,
+            TimerMode::Countdown | TimerMode::Pomodoro | TimerMode::Alarm => self.remaining_sec,
         };
         let h = secs / 3600;
         let m = (secs % 3600) / 60;
@@ -567,6 +698,7 @@ impl TimerState {
 
     pub fn progress_ratio(&self) -> f32 {
         match self.mode {
+            TimerMode::Alarm => 0.0,
             TimerMode::Stopwatch => ((self.elapsed_sec % 60) as f32) / 60.0,
             TimerMode::Countdown | TimerMode::Pomodoro => {
                 if self.total_sec > 0 {
@@ -1648,8 +1780,59 @@ fn normalize_notification_text(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_notification_text, MonitorWindowState, SharedState};
+    use super::{
+        alarm_eta_label, next_alarm_occurrence_ms, normalize_notification_text, Alarm,
+        MonitorWindowState, SharedState, TimerState,
+    };
+    use chrono::Local;
     use crate::config::AppConfig;
+
+    #[test]
+    fn alarm_next_occurrence_today_or_tomorrow() {
+        use chrono::TimeZone;
+        let now = Local.with_ymd_and_hms(2026, 12, 24, 15, 30, 0).unwrap();
+        let today_20 = Local.with_ymd_and_hms(2026, 12, 24, 20, 0, 0).unwrap();
+        let tmrw_9 = Local.with_ymd_and_hms(2026, 12, 25, 9, 0, 0).unwrap();
+        assert_eq!(next_alarm_occurrence_ms(now, 20 * 60), today_20.timestamp_millis());
+        assert_eq!(next_alarm_occurrence_ms(now, 9 * 60), tmrw_9.timestamp_millis());
+        // Exactly now rolls to tomorrow.
+        let tmrw_1530 = Local.with_ymd_and_hms(2026, 12, 25, 15, 30, 0).unwrap();
+        assert_eq!(next_alarm_occurrence_ms(now, 15 * 60 + 30), tmrw_1530.timestamp_millis());
+        let a = Alarm { at_ms: today_20.timestamp_millis(), label: String::new() };
+        assert_eq!(a.short_label(now), "20:00");
+        let b = Alarm { at_ms: tmrw_9.timestamp_millis(), label: String::new() };
+        assert_eq!(b.short_label(now), "Tmrw 09:00");
+    }
+
+    #[test]
+    fn alarm_editor_add_remove_and_due() {
+        use chrono::TimeZone;
+        let now = Local.with_ymd_and_hms(2026, 12, 24, 15, 30, 0).unwrap();
+        let mut t = TimerState::default();
+        t.alarm_draft_min = Some(23 * 60 + 55);
+        t.alarm_adjust(10);
+        assert_eq!(t.alarm_draft_min, Some(5));
+        t.alarm_adjust(-10);
+        assert_eq!(t.alarm_draft_min, Some(23 * 60 + 55));
+        t.alarm_draft_min = Some(20 * 60);
+        assert!(t.alarm_add_from_draft(now));
+        assert!(!t.alarm_add_from_draft(now), "duplicate alarm ignored");
+        t.alarm_draft_min = Some(16 * 60);
+        assert!(t.alarm_add_from_draft(now));
+        assert_eq!(t.alarms.len(), 2);
+        assert!(t.alarms[0].at_ms < t.alarms[1].at_ms, "sorted soonest first");
+        let first = t.alarms[0].at_ms;
+        assert!(t.take_due_alarms(first - 1).is_empty());
+        let due = t.take_due_alarms(first);
+        assert_eq!(due.len(), 1);
+        assert_eq!(t.alarms.len(), 1);
+        let left = t.alarms[0].at_ms;
+        t.alarm_remove(left);
+        assert!(t.alarms.is_empty());
+        assert_eq!(alarm_eta_label(0), "now");
+        assert_eq!(alarm_eta_label(7 * 60_000), "in 7m");
+        assert_eq!(alarm_eta_label((4 * 60 + 12) * 60_000), "in 4h 12m");
+    }
 
     #[test]
     fn normalizes_chat_previews_and_dot_runs() {

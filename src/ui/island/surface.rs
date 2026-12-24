@@ -2370,6 +2370,11 @@ fn tab_activity_badge(
                 pulsing: true,
             })
         }
+        IslandTab::Timer if !state.timer.alarms.is_empty() => Some(TabBadge {
+            count: Some(state.timer.alarms.len()),
+            color: Rgba::from_hex(0xF59E0B),
+            pulsing: false,
+        }),
         IslandTab::Tools if state.dnd_active => Some(TabBadge {
             count: None,
             color: Rgba::from_hex(0x818CF8),

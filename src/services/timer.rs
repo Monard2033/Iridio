@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::AppConfig;
 use crate::services::{notifications, quick_tools, should_quit};
-use crate::state::{AppState, NoticeKind, PomodoroPhase, TimerMode};
+use crate::state::{Alarm, AppState, NoticeKind, PomodoroPhase, TimerMode};
 
 #[link(name = "user32")]
 extern "system" {
@@ -57,6 +57,39 @@ fn save_today_focus_stats(sessions: u32, minutes: u32) {
     }
 }
 
+fn alarms_path() -> PathBuf {
+    AppConfig::config_dir().join("alarms.json")
+}
+
+/// Load saved manual alarms (soonest first). Empty under tests.
+pub fn load_alarms() -> Vec<Alarm> {
+    if cfg!(test) {
+        return Vec::new();
+    }
+    let mut v: Vec<Alarm> = fs::read_to_string(alarms_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    v.sort_by_key(|a| a.at_ms);
+    v
+}
+
+/// Persist manual alarms so they survive a restart. No-op under tests.
+pub fn save_alarms(alarms: &[Alarm]) {
+    if cfg!(test) {
+        return;
+    }
+    let _ = fs::create_dir_all(AppConfig::config_dir());
+    if let Ok(json) = serde_json::to_string_pretty(alarms) {
+        let _ = fs::write(alarms_path(), json);
+    }
+}
+
+/// How long a fired alarm keeps its notice up and keeps chiming.
+const ALARM_RING_SECS: u64 = 60;
+/// Title prefix of a ringing alarm notice (used to stop the chime once dismissed).
+const ALARM_NOTICE_PREFIX: &str = "Alarm";
+
 /// Play a subtle native Windows notification chime.
 pub fn play_notification_beep() {
     unsafe {
@@ -67,9 +100,11 @@ pub fn play_notification_beep() {
 /// Spawn the lightweight 1-second timer ticker, 20-20-20 eye-care tracker & notice expiration worker thread.
 pub fn spawn(state: AppState) {
     let (sessions, minutes) = load_today_focus_stats();
+    let alarms = load_alarms();
     if let Ok(mut s) = state.lock() {
         s.focus_sessions_today = sessions;
         s.focus_minutes_today = minutes;
+        s.timer.alarms = alarms;
     }
     let _ = thread::Builder::new()
         .name("nm-timer".into())
@@ -83,6 +118,8 @@ pub fn spawn(state: AppState) {
 fn run_loop(state: AppState) {
     let mut last_sec_tick = Instant::now();
     let mut applied_keep_awake = false;
+    let mut alarm_ring_until: Option<Instant> = None;
+    let mut alarm_ring_tick: u32 = 0;
 
     loop {
         if should_quit(&state) {
@@ -108,8 +145,64 @@ fn run_loop(state: AppState) {
             last_sec_tick = now;
 
             let mut persist_stats: Option<(u32, u32)> = None;
+            let mut persist_alarms: Option<Vec<Alarm>> = None;
+            let mut alarm_chime = false;
             let completed_msg = if let Ok(mut s) = state.lock() {
                 let mut alert: Option<String> = None;
+
+                if let Some((_, until)) = s.timer.alarm_flash {
+                    if Instant::now() >= until {
+                        s.timer.alarm_flash = None;
+                        s.dirty_island = true;
+                    }
+                }
+                // Keep the "rings in …" countdown in the Alarm editor fresh.
+                if s.timer.mode == TimerMode::Alarm && Local::now().timestamp() % 30 == 0 {
+                    s.dirty_island = true;
+                }
+
+                // Manual alarms: fire every alarm whose time has come.
+                let now_local = Local::now();
+                let now_ms = now_local.timestamp_millis();
+                let due = s.timer.take_due_alarms(now_ms);
+                if !due.is_empty() {
+                    for a in &due {
+                        let when = a.short_label(now_local);
+                        let late_min = (now_ms - a.at_ms) / 60_000;
+                        let body = if late_min >= 2 {
+                            format!("Missed while NotchMonard was off ({when})")
+                        } else if a.label.trim().is_empty() {
+                            "Your alarm is ringing".to_string()
+                        } else {
+                            a.label.trim().to_string()
+                        };
+                        let title = format!("{ALARM_NOTICE_PREFIX} · {when}");
+                        s.push_notification("Alarm", title.clone(), body.clone(), NoticeKind::Timer);
+                        s.push_notice(title, body, None, NoticeKind::Timer);
+                        if let Some(n) = s.active_notice.as_mut() {
+                            n.expires_at = Instant::now() + Duration::from_secs(ALARM_RING_SECS);
+                        }
+                    }
+                    s.dirty_island = true;
+                    s.dirty_taskbar = true;
+                    persist_alarms = Some(s.timer.alarms.clone());
+                    alarm_ring_until = Some(Instant::now() + Duration::from_secs(ALARM_RING_SECS));
+                    alarm_ring_tick = 0;
+                }
+                if let Some(until) = alarm_ring_until {
+                    let still_shown = s
+                        .active_notice
+                        .as_ref()
+                        .map(|n| n.kind == NoticeKind::Timer && n.title.starts_with(ALARM_NOTICE_PREFIX))
+                        .unwrap_or(false);
+                    if Instant::now() >= until || !still_shown {
+                        alarm_ring_until = None;
+                    } else {
+                        // Chime every 2 seconds while the alarm notice is up.
+                        alarm_chime = alarm_ring_tick % 2 == 0;
+                        alarm_ring_tick = alarm_ring_tick.wrapping_add(1);
+                    }
+                }
 
                 if s.timer.running {
                     let was_pomodoro_focus = s.timer.mode == TimerMode::Pomodoro
@@ -185,7 +278,11 @@ fn run_loop(state: AppState) {
                 save_today_focus_stats(sessions, minutes);
             }
 
-            if completed_msg.is_some() {
+            if let Some(alarms) = persist_alarms {
+                save_alarms(&alarms);
+            }
+
+            if completed_msg.is_some() || alarm_chime {
                 play_notification_beep();
             }
         }

@@ -634,6 +634,12 @@ pub(super) fn build_panels(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) {
 
     b.group_title("PRODUCTIVITY PANELS");
     b.switch_row(
+        "20-20-20 eye-care reminder",
+        "Every 20 minutes, remind you to look 20 ft away for 20 seconds",
+        cfg.eye_care_enabled,
+        BoolField::EyeCare,
+    );
+    b.switch_row(
         "Files Shelf tab",
         "Keep a quick drag-and-drop file tray inside the Island",
         cfg.files_tab_enabled,

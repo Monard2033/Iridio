@@ -4802,7 +4802,9 @@ pub(super) fn render_tab_timer(
     let p_gap = 5.0 * scale;
 
     let mut css = CssTree::new();
-    let mode_nodes: [NodeId; 3] = [
+    let alarm_mode = state.timer.mode == TimerMode::Alarm;
+    let mode_nodes: [NodeId; 4] = [
+        css.leaf(flex_item(1.0)),
         css.leaf(flex_item(1.0)),
         css.leaf(flex_item(1.0)),
         css.leaf(flex_item(1.0)),
@@ -4861,8 +4863,8 @@ pub(super) fn render_tab_timer(
         &[clock_node, sub_node, prog_node, meta_row],
     );
 
-    let start_node = css.leaf(fixed_width(86.0 * scale));
-    let reset_node = css.leaf(fixed_width(60.0 * scale));
+    let start_node = css.leaf(fixed_width(if alarm_mode { 104.0 } else { 86.0 } * scale));
+    let reset_node = css.leaf(fixed_width(if alarm_mode { 72.0 } else { 60.0 } * scale));
     let left_btns = css.row(6.0 * scale, Style::default(), &[start_node, reset_node]);
     let spacer = css.leaf(flex_item(1.0));
     let preset_nodes: [NodeId; 4] = [
@@ -4882,6 +4884,7 @@ pub(super) fn render_tab_timer(
         (TimerMode::Pomodoro, "Pomodoro"),
         (TimerMode::Countdown, "Countdown"),
         (TimerMode::Stopwatch, "Stopwatch"),
+        (TimerMode::Alarm, "Alarm"),
     ];
     for (i, (mode, label)) in modes.into_iter().enumerate() {
         let mr = layout.rect(mode_nodes[i]);
@@ -4944,7 +4947,52 @@ pub(super) fn render_tab_timer(
                     "Paused".to_string()
                 }
             }
+            TimerMode::Alarm => {
+                let now = chrono::Local::now();
+                let draft = state.timer.alarm_draft_min.unwrap_or(20 * 60);
+                let at = crate::state::next_alarm_occurrence_ms(now, draft);
+                let probe = crate::state::Alarm {
+                    at_ms: at,
+                    label: String::new(),
+                };
+                let day = if probe.short_label(now).starts_with("Tmrw") {
+                    "tomorrow"
+                } else {
+                    "today"
+                };
+                format!(
+                    "Rings {day} · {}",
+                    crate::state::alarm_eta_label(at - now.timestamp_millis())
+                )
+            }
         }
+    };
+    // Alarm mode: green "set" confirmation, amber "already on" state.
+    let alarm_now = chrono::Local::now();
+    let alarm_flash = alarm_mode && state.timer.alarm_flash_active().is_some();
+    let alarm_on = alarm_mode && state.timer.draft_alarm_scheduled(alarm_now).is_some();
+    let alarm_sub_tone = if state.eye_care_break_remaining_sec > 0 || !alarm_mode {
+        None
+    } else if alarm_flash {
+        Some(palette.success)
+    } else if alarm_on {
+        Some(if palette.is_light {
+            Rgba::from_hex(0xD97706)
+        } else {
+            Rgba::from_hex(0xF59E0B)
+        })
+    } else {
+        None
+    };
+    let sub_str = if alarm_sub_tone.is_some() {
+        let rest = sub_str.trim_start_matches("Rings ").to_string();
+        if alarm_flash {
+            format!("✓ Alarm set — rings {rest}")
+        } else {
+            format!("Alarm on — rings {rest}")
+        }
+    } else {
+        sub_str
     };
     let sr = layout.rect(sub_node);
     canvas.draw_text(
@@ -4955,14 +5003,35 @@ pub(super) fn render_tab_timer(
         sr.h,
         font,
         10.0 * scale,
-        state.eye_care_break_remaining_sec > 0,
+        state.eye_care_break_remaining_sec > 0 || alarm_sub_tone.is_some(),
         if state.eye_care_break_remaining_sec > 0 {
             Rgba::from_hex(0x2DD4BF)
+        } else if let Some(c) = alarm_sub_tone {
+            c
         } else {
             palette.text_secondary
         },
         TextAlign::Center,
     );
+
+    if alarm_mode {
+        render_timer_alarm_controls(
+            canvas,
+            &layout,
+            prog_node,
+            meta_row,
+            start_node,
+            reset_node,
+            &preset_nodes,
+            scale,
+            state,
+            palette,
+            font,
+            hover_pos,
+            hits,
+        );
+        return;
+    }
 
     let pr = layout.rect(prog_node);
     let ratio = state.timer.progress_ratio();
@@ -4991,68 +5060,15 @@ pub(super) fn render_tab_timer(
         );
     }
 
-    // Compact 20-20-20 Eye-Care toggle pill + Today's Focus Stats badge
-    {
-        let er = layout.rect(eye_node);
-        let eye_on = state.config.eye_care_enabled;
-        let eye_hov = is_hovered(hover_pos, er.x, er.y, er.w, er.h);
-        let teal = if palette.is_light {
-            Rgba::from_hex(0x0D9488)
-        } else {
-            Rgba::from_hex(0x2DD4BF)
+    // Today's focus stats (Pomodoro only; eye care now lives in Settings)
+    if state.timer.mode == TimerMode::Pomodoro {
+        let _ = eye_node;
+        let mrow = layout.rect(meta_row);
+        let sn = layout.rect(stats_node);
+        let st_r = crate::ui::layout::LayoutRect {
+            x: mrow.x + (mrow.w - sn.w) * 0.5,
+            ..sn
         };
-        let eye_bg = if eye_on {
-            teal.with_alpha(if eye_hov { 0.24 } else { 0.16 })
-        } else if eye_hov {
-            palette.ink(0.11)
-        } else {
-            palette.ink(0.055)
-        };
-        let eye_border = if eye_on {
-            teal.with_alpha(0.42)
-        } else {
-            palette.ink(0.14)
-        };
-        let er_r = er.h * 0.5;
-        canvas.fill_rounded_rect(er.x, er.y, er.w, er.h, er_r, er_r, eye_bg);
-        canvas.stroke_rounded_rect(
-            er.x,
-            er.y,
-            er.w,
-            er.h,
-            er_r,
-            er_r,
-            (0.75 * scale).max(0.5),
-            eye_border,
-        );
-        canvas.fill_circle(
-            er.x + 10.0 * scale,
-            er.cy(),
-            2.6 * scale,
-            if eye_on { teal } else { palette.text_muted },
-        );
-        let eye_lbl = if state.eye_care_break_remaining_sec > 0 {
-            format!("Break · {}s", state.eye_care_break_remaining_sec)
-        } else if eye_on {
-            "Eye Care: ON".to_string()
-        } else {
-            "Eye Care: OFF".to_string()
-        };
-        canvas.draw_text(
-            &eye_lbl,
-            er.x + 16.0 * scale,
-            er.y,
-            (er.w - 20.0 * scale).max(20.0),
-            er.h,
-            font,
-            9.0 * scale,
-            eye_on,
-            if eye_on { teal } else { palette.text_secondary },
-            TextAlign::Left,
-        );
-        push_hit(hits, er.x, er.y, er.w, er.h, HitAction::ToggleEyeCare);
-
-        let st_r = layout.rect(stats_node);
         let st_r_rad = st_r.h * 0.5;
         canvas.fill_rounded_rect(
             st_r.x,
@@ -5160,6 +5176,221 @@ pub(super) fn render_tab_timer(
             hover_pos,
             hits,
             HitAction::TimerPreset(secs),
+        );
+    }
+}
+
+/// Alarm mode of the Timer tab: pending-alarm cards, Set / Clear, and time steppers.
+#[allow(clippy::too_many_arguments)]
+fn render_timer_alarm_controls(
+    canvas: &Canvas<'_>,
+    layout: &crate::ui::layout::ComputedLayout,
+    prog_node: crate::ui::layout::NodeId,
+    meta_row: crate::ui::layout::NodeId,
+    start_node: crate::ui::layout::NodeId,
+    reset_node: crate::ui::layout::NodeId,
+    preset_nodes: &[crate::ui::layout::NodeId; 4],
+    scale: f32,
+    state: &RenderSnapshot,
+    palette: &SurfacePalette,
+    font: &str,
+    hover_pos: Option<(f32, f32)>,
+    hits: &mut Option<&mut Vec<HitRegion>>,
+) {
+    let now = chrono::Local::now();
+    let now_ms = now.timestamp_millis();
+    let amber = if palette.is_light {
+        Rgba::from_hex(0xD97706)
+    } else {
+        Rgba::from_hex(0xF59E0B)
+    };
+    let hair = (0.75 * scale).max(0.5);
+    let flash = state.timer.alarm_flash_active();
+
+    // Pending alarms: one card each (bell · time · "in 3h 39m" · ×), centred.
+    let pr = layout.rect(prog_node);
+    let mr = layout.rect(meta_row);
+    let region_y = pr.y - 2.0 * scale;
+    let region_h = (mr.y + mr.h) - region_y;
+    let card_h = (28.0 * scale).min(region_h);
+    let card_y = region_y + (region_h - card_h) * 0.5;
+    if state.timer.alarms.is_empty() {
+        canvas.draw_text(
+            "No alarms yet — pick a time, then press Set alarm",
+            mr.x,
+            card_y,
+            mr.w,
+            card_h,
+            font,
+            9.5 * scale,
+            false,
+            palette.text_muted,
+            TextAlign::Center,
+        );
+    } else {
+        let card_w = 132.0 * scale;
+        let gap = 8.0 * scale;
+        let fit = (((mr.w + gap) / (card_w + gap)).floor() as usize).max(1);
+        let shown = state.timer.alarms.len().min(fit);
+        let more = state.timer.alarms.len() - shown;
+        let total_w = shown as f32 * card_w + shown.saturating_sub(1) as f32 * gap;
+        let mut cx = mr.x + (mr.w - total_w).max(0.0) * 0.5;
+        for (i, a) in state.timer.alarms.iter().take(shown).enumerate() {
+            let fresh = flash == Some(a.at_ms);
+            let tone = if fresh { palette.success } else { amber };
+            let r = (card_h * 0.36).clamp(6.0 * scale, 10.0 * scale);
+            canvas.fill_rounded_rect(cx, card_y, card_w, card_h, r, r, tone.with_alpha(if fresh { 0.20 } else { 0.12 }));
+            canvas.stroke_rounded_rect(
+                cx,
+                card_y,
+                card_w,
+                card_h,
+                r,
+                r,
+                if fresh { 1.2 * scale } else { hair },
+                tone.with_alpha(if fresh { 0.75 } else { 0.38 }),
+            );
+            icons::draw_icon(
+                canvas,
+                IconId::Bell,
+                cx + 13.0 * scale,
+                card_y + card_h * 0.5,
+                12.0 * scale,
+                tone,
+                1.15 * scale,
+            );
+            canvas.draw_text(
+                &a.short_label(now),
+                cx + 23.0 * scale,
+                card_y + 2.0 * scale,
+                card_w - 46.0 * scale,
+                card_h * 0.5,
+                font,
+                10.5 * scale,
+                true,
+                palette.text_primary,
+                TextAlign::Left,
+            );
+            let mut eta = crate::state::alarm_eta_label(a.at_ms - now_ms);
+            if i + 1 == shown && more > 0 {
+                eta = format!("{eta} · +{more} more");
+            }
+            canvas.draw_text(
+                &eta,
+                cx + 23.0 * scale,
+                card_y + card_h * 0.5 - 1.0 * scale,
+                card_w - 46.0 * scale,
+                card_h * 0.5,
+                font,
+                8.5 * scale,
+                false,
+                palette.text_secondary,
+                TextAlign::Left,
+            );
+            // Remove button
+            let xb = 18.0 * scale;
+            let xx = cx + card_w - xb - 5.0 * scale;
+            let xy = card_y + (card_h - xb) * 0.5;
+            let x_hov = is_hovered(hover_pos, xx, xy, xb, xb);
+            if x_hov {
+                canvas.fill_circle(xx + xb * 0.5, xy + xb * 0.5, xb * 0.5, palette.danger.with_alpha(0.18));
+            }
+            icons::draw_icon(
+                canvas,
+                IconId::Close,
+                xx + xb * 0.5,
+                xy + xb * 0.5,
+                9.0 * scale,
+                if x_hov { palette.danger } else { palette.text_secondary },
+                1.15 * scale,
+            );
+            push_hit(hits, xx, xy, xb, xb, HitAction::AlarmRemove(a.at_ms));
+            cx += card_w + gap;
+        }
+    }
+
+    // Set alarm: neutral when the picked time is new, green ✓ once it is scheduled.
+    let st_r = layout.rect(start_node);
+    let draft_on = state.timer.draft_alarm_scheduled(now).is_some();
+    if draft_on {
+        let r = (st_r.h * 0.36).clamp(6.0 * scale, 10.0 * scale);
+        canvas.fill_rounded_rect(st_r.x, st_r.y, st_r.w, st_r.h, r, r, palette.success.with_alpha(0.18));
+        canvas.stroke_rounded_rect(
+            st_r.x,
+            st_r.y,
+            st_r.w,
+            st_r.h,
+            r,
+            r,
+            1.0 * scale,
+            palette.success.with_alpha(0.6),
+        );
+        canvas.draw_text(
+            "✓ Alarm set",
+            st_r.x,
+            st_r.y,
+            st_r.w,
+            st_r.h,
+            font,
+            10.0 * scale,
+            true,
+            palette.success,
+            TextAlign::Center,
+        );
+    } else {
+        draw_icon_text_pill(
+            canvas,
+            st_r.x,
+            st_r.y,
+            st_r.w,
+            st_r.h,
+            IconId::Bell,
+            "Set alarm",
+            true,
+            scale,
+            palette,
+            font,
+            hover_pos,
+            hits,
+            HitAction::AlarmAdd,
+        );
+    }
+    let rs_r = layout.rect(reset_node);
+    if !state.timer.alarms.is_empty() {
+        draw_small_pill(
+            canvas,
+            rs_r.x,
+            rs_r.y,
+            rs_r.w,
+            rs_r.h,
+            "Clear all",
+            false,
+            scale,
+            palette,
+            font,
+            hover_pos,
+            hits,
+            HitAction::AlarmClearAll,
+        );
+    }
+
+    let steps = [(-60, "−1h"), (60, "+1h"), (-5, "−5m"), (5, "+5m")];
+    for (i, (delta, lbl)) in steps.into_iter().enumerate() {
+        let p_r = layout.rect(preset_nodes[i]);
+        draw_small_pill(
+            canvas,
+            p_r.x,
+            p_r.y,
+            p_r.w,
+            p_r.h,
+            lbl,
+            false,
+            scale,
+            palette,
+            font,
+            hover_pos,
+            hits,
+            HitAction::AlarmAdjust(delta),
         );
     }
 }
