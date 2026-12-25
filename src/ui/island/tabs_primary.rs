@@ -1917,22 +1917,23 @@ pub(super) fn render_tab_controls(
     let tiles: [(NodeId, IconId, &str, String, bool, Rgba, HitAction); 4] = [
         (
             tile_nodes[0],
+            // The tile shows the mode a tap switches to.
             if win_light {
-                IconId::Brightness
-            } else {
                 IconId::Moon
-            },
-            if win_light { "Light mode" } else { "Dark mode" },
-            if win_light {
-                "Light".into()
             } else {
-                "Dark".into()
+                IconId::Brightness
+            },
+            if win_light { "Dark mode" } else { "Light mode" },
+            if win_light {
+                "Now: Light".into()
+            } else {
+                "Now: Dark".into()
             },
             true,
             if win_light {
-                Rgba::from_hex(0xF59E0B)
-            } else {
                 Rgba::from_hex(0x8B5CF6)
+            } else {
+                Rgba::from_hex(0xF59E0B)
             },
             HitAction::ToggleDarkMode,
         ),
