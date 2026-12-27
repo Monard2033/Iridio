@@ -168,7 +168,9 @@ fn run_loop(state: AppState) {
     let mut wmi_svc = connect_wmi().ok();
     let mut dxva = unsafe { Dxva2Api::load() };
 
-    let mut tracked = discover_monitors(&mut wmi_svc, dxva.as_ref());
+    let mut known_ddc: HashMap<String, u32> = HashMap::new();
+    let mut tracked = discover_monitors(&mut wmi_svc, dxva.as_ref(), &known_ddc);
+    remember_ddc(&mut known_ddc, &tracked);
     let mut last_applied: HashMap<String, u32> = tracked
         .iter()
         .map(|m| (m.entry.device_name.clone(), m.entry.percent))
@@ -241,6 +243,7 @@ fn run_loop(state: AppState) {
                 }
             }
             LAST_LOCAL_SET_MS.store(now_epoch_ms(), Ordering::Release);
+            remember_ddc(&mut known_ddc, &tracked);
         }
 
         // 2. Periodically poll external brightness changes & monitor hot-plug
@@ -261,9 +264,15 @@ fn run_loop(state: AppState) {
                     .collect();
                 let topology_changed = cur_topology != last_topology;
 
-                if topology_changed || tracked.is_empty() {
+                // DDC/CI may only be touched on request (Island opened): then also
+                // re-probe displays that have no slider yet.
+                let poll_ddcci = DDC_REFRESH.swap(false, Ordering::AcqRel);
+                let missing = cur_topology.len().min(MAX_BRIGHTNESS_MONITORS) > tracked.len();
+
+                if topology_changed || tracked.is_empty() || (poll_ddcci && missing) {
                     last_topology = cur_topology;
-                    tracked = discover_monitors(&mut wmi_svc, dxva.as_ref());
+                    tracked = discover_monitors(&mut wmi_svc, dxva.as_ref(), &known_ddc);
+                    remember_ddc(&mut known_ddc, &tracked);
                     last_applied.clear();
                     for m in &tracked {
                         last_applied.insert(m.entry.device_name.clone(), m.entry.percent);
@@ -272,7 +281,6 @@ fn run_loop(state: AppState) {
                 } else {
                     // Refresh WMI every cycle (1.2s). DDC/CI only on request: any
                     // DDC/CI read closes the monitor's OSD menu within seconds.
-                    let poll_ddcci = DDC_REFRESH.swap(false, Ordering::AcqRel);
                     let wmi_readings = wmi_svc
                         .as_ref()
                         .map(wmi_get_all_brightness)
@@ -316,6 +324,7 @@ fn run_loop(state: AppState) {
                     }
 
                     if any_external_change {
+                        remember_ddc(&mut known_ddc, &tracked);
                         publish_to_state(&state, &tracked, true);
                         if let Some(cur) = changed_pct {
                             if let Ok(mut s) = state.lock() {
@@ -337,6 +346,18 @@ fn run_loop(state: AppState) {
         // Sleep briefly or wake immediately when request_set_for() unparks us
         if !has_pending() {
             thread::park_timeout(Duration::from_millis(250));
+        }
+    }
+}
+
+/// Record every DDC/CI monitor (by stable display key) with its current brightness.
+fn remember_ddc(known: &mut HashMap<String, u32>, tracked: &[TrackedMonitor]) {
+    let displays = enumerate_displays();
+    for m in tracked {
+        if matches!(m.backend, MonitorBackend::DdcCi) {
+            if let Some(d) = displays.iter().find(|d| d.device_name == m.entry.device_name) {
+                known.insert(display_key(d), m.entry.percent);
+            }
         }
     }
 }
@@ -452,9 +473,21 @@ fn device_interface_matches_wmi(device_interface_id: &str, wmi_instance: &str) -
             || dev_norm.starts_with(&wmi_norm))
 }
 
+/// Stable key for a display across sleep/wake (device names like DISPLAY5 can change).
+fn display_key(disp: &EnumeratedDisplay) -> String {
+    if disp.device_interface_id.is_empty() {
+        disp.device_name.clone()
+    } else {
+        disp.device_interface_id.to_ascii_lowercase()
+    }
+}
+
+/// `known_ddc`: displays that answered DDC/CI before, with their last brightness.
+/// One failed probe (monitor waking up, its OSD menu open) must not drop them.
 fn discover_monitors(
     wmi: &mut Option<IWbemServices>,
     dxva: Option<&Dxva2Api>,
+    known_ddc: &HashMap<String, u32>,
 ) -> Vec<TrackedMonitor> {
     let displays = enumerate_displays();
     let wmi_instances = wmi.as_ref().map(wmi_get_all_brightness).unwrap_or_default();
@@ -487,8 +520,10 @@ fn discover_monitors(
             continue;
         }
 
-        // 2. External monitor DDC/CI probe on this exact HMONITOR
-        if let Some(pct) = dxva.and_then(|api| api.get_hmonitor_brightness(disp.hmon)) {
+        // 2. External monitor DDC/CI probe on this exact HMONITOR (or a display
+        //    that answered before and is only briefly unresponsive)
+        let probed = dxva.and_then(|api| api.get_hmonitor_brightness(disp.hmon));
+        if let Some(pct) = probed.or_else(|| known_ddc.get(&display_key(disp)).copied()) {
             results.push(TrackedMonitor {
                 entry: MonitorBrightnessEntry {
                     device_name: disp.device_name.clone(),
