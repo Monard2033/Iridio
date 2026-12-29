@@ -115,11 +115,16 @@ pub fn spawn(state: AppState) {
             let _com = ComGuard::init_mta();
 
             let mut winrt_allowed = try_request_winrt_access();
+            notif_log(&format!("start: listener access {}", if winrt_allowed { "allowed" } else { "denied" }));
             let mut seen_winrt_ids: HashSet<u32> = HashSet::new();
             let mut primed_winrt = false;
             let mut recent_uia_hashes: HashMap<u64, Instant> = HashMap::new();
             let mut color_cache: HashMap<String, Option<Rgba>> = HashMap::new();
             let mut last_winrt_retry = Instant::now();
+            // When the WinRT listener errors, new notifications come from the
+            // Notification Center database and from on-screen toasts instead.
+            let mut winrt_failing = false;
+            let mut last_db_poll = Instant::now();
 
             // Backfill recent Windows Notification Center history without popping banners
             let history = wpn_activate::load_windows_notification_history(MAX_INBOX_ITEMS);
@@ -162,8 +167,33 @@ pub fn spawn(state: AppState) {
                     last_winrt_retry = Instant::now();
                 }
 
-                if winrt_allowed {
-                    if let Some(items) = poll_winrt_toasts(&mut seen_winrt_ids, primed_winrt) {
+                // Try the listener again now and then: it recovers once Windows' service does.
+                if winrt_failing && last_winrt_retry.elapsed() >= Duration::from_secs(30) {
+                    last_winrt_retry = Instant::now();
+                    if let Ok(items) = poll_winrt_toasts(&mut seen_winrt_ids, true) {
+                        winrt_failing = false;
+                        notif_log("notification listener works again");
+                        for (app, aumid, title, body) in items {
+                            push_captured_notification(
+                                &state,
+                                &mut color_cache,
+                                &app,
+                                aumid.as_deref(),
+                                &title,
+                                &body,
+                            );
+                        }
+                    }
+                }
+                if winrt_allowed && !winrt_failing {
+                    let polled = poll_winrt_toasts(&mut seen_winrt_ids, primed_winrt);
+                    if !primed_winrt {
+                        notif_log(&match &polled {
+                            Ok(v) => format!("notification listener ok ({} new)", v.len()),
+                            Err(err) => format!("notification listener error: {err}"),
+                        });
+                    }
+                    if let Ok(items) = polled {
                         primed_winrt = true;
                         for (app, aumid, title, body) in items {
                             push_captured_notification(
@@ -176,10 +206,29 @@ pub fn spawn(state: AppState) {
                             );
                         }
                     } else {
-                        primed_winrt = true;
+                        winrt_failing = true;
+                        notif_log("notification listener failed; using the database and toast fallback");
                     }
                     thread::sleep(Duration::from_millis(900));
                 } else {
+                    if last_db_poll.elapsed() >= Duration::from_secs(2) {
+                        last_db_poll = Instant::now();
+                        for h in wpn_activate::load_windows_notification_history(24).into_iter().rev() {
+                            if !seen_winrt_ids.insert(h.wpn_id) {
+                                continue;
+                            }
+                            let sig = hash_toast(h.app.trim(), h.title.trim(), h.body.trim());
+                            recent_uia_hashes.insert(sig, Instant::now());
+                            push_captured_notification(
+                                &state,
+                                &mut color_cache,
+                                h.app.trim(),
+                                h.activation.aumid.as_deref(),
+                                h.title.trim(),
+                                h.body.trim(),
+                            );
+                        }
+                    }
                     if let Some(ref uia) = automation {
                         let now = Instant::now();
                         recent_uia_hashes.retain(|_, ts| now.duration_since(*ts) < Duration::from_secs(12));
@@ -204,6 +253,15 @@ pub fn spawn(state: AppState) {
                 }
             }
         });
+}
+
+/// One line per event in `%TEMP%\\Iridio_notifications.log` (for diagnosing capture).
+fn notif_log(msg: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("Iridio_notifications.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{} {msg}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    }
 }
 
 fn push_captured_notification(
@@ -312,17 +370,18 @@ fn try_request_winrt_access() -> bool {
 fn poll_winrt_toasts(
     seen_ids: &mut HashSet<u32>,
     primed: bool,
-) -> Option<Vec<(String, Option<String>, String, String)>> {
-    let listener = UserNotificationListener::Current().ok()?;
+) -> Result<Vec<(String, Option<String>, String, String)>, String> {
+    let e = |err: windows::core::Error| err.message().to_string();
+    let listener = UserNotificationListener::Current().map_err(e)?;
     let list = listener
         .GetNotificationsAsync(NotificationKinds::Toast)
-        .ok()?
+        .map_err(e)?
         .get()
-        .ok()?;
-    let count = list.Size().ok()?;
+        .map_err(e)?;
+    let count = list.Size().map_err(e)?;
     let mut current_ids = HashSet::with_capacity(count as usize);
     let mut new_items = Vec::new();
-    let generic_binding: HSTRING = KnownNotificationBindings::ToastGeneric().ok()?;
+    let generic_binding: HSTRING = KnownNotificationBindings::ToastGeneric().map_err(e)?;
 
     for idx in 0..count {
         let Ok(notif) = list.GetAt(idx) else {
@@ -378,7 +437,7 @@ fn poll_winrt_toasts(
     }
 
     *seen_ids = current_ids;
-    Some(new_items)
+    Ok(new_items)
 }
 
 fn poll_uia_toast_popups(uia: &IUIAutomation) -> Vec<(String, String, String)> {
@@ -739,3 +798,4 @@ mod tests {
         assert!(known_app_brand_color("olk").is_some());
     }
 }
+
