@@ -671,10 +671,17 @@ pub(super) fn render_tab_scratchpad(
 
     let hairline = (0.75 * scale).max(0.5);
     let tab_h = 22.0 * scale;
-    let seg_total_w = 114.0 * scale;
+    let seg_total_w = 168.0 * scale;
     let seg_x = x + w - seg_total_w;
+    let mode_now: u8 = if view.notes_view_snippets {
+        2
+    } else if view.notes_view_tasks {
+        1
+    } else {
+        0
+    };
 
-    // Segmented toggle on top-right: Notes | Snippets
+    // Segmented toggle on top-right: Notes | Tasks | Snippets
     let draw_mode_toggle = |hits: &mut Option<&mut Vec<HitRegion>>| {
         let seg_r = tab_h * 0.5;
         canvas.fill_rounded_rect(
@@ -696,15 +703,15 @@ pub(super) fn render_tab_scratchpad(
             hairline,
             palette.ink(0.12),
         );
-        let half = (seg_total_w - 4.0 * scale) * 0.5;
+        let half = (seg_total_w - 4.0 * scale) / 3.0;
         let inner_h = tab_h - 4.0 * scale;
         let inner_y = y + 2.0 * scale;
-        for (idx, (lbl, is_snip)) in [("Notes", false), ("Snippets", true)]
+        for (idx, (lbl, mode)) in [("Notes", 0u8), ("Tasks", 1u8), ("Snippets", 2u8)]
             .into_iter()
             .enumerate()
         {
             let sx = seg_x + 2.0 * scale + idx as f32 * half;
-            let active = view.notes_view_snippets == is_snip;
+            let active = mode_now == mode;
             let hov = is_hovered(hover_pos, sx, inner_y, half, inner_h);
             if active || hov {
                 let bg = if active {
@@ -740,9 +747,29 @@ pub(super) fn render_tab_scratchpad(
                 },
                 TextAlign::Center,
             );
-            push_hit(hits, sx, y, half, tab_h, HitAction::SetNotesMode(is_snip));
+            push_hit(hits, sx, y, half, tab_h, HitAction::SetNotesMode(mode));
         }
     };
+
+    if view.notes_view_tasks {
+        super::tabs_tasks::render_tasks_view(
+            canvas,
+            x,
+            y,
+            w,
+            h,
+            scale,
+            state,
+            palette,
+            font,
+            view,
+            seg_x,
+            hover_pos,
+            hits,
+        );
+        draw_mode_toggle(hits);
+        return;
+    }
 
     if view.notes_view_snippets {
         // Snippets / Prompt Vault view

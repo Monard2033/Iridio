@@ -68,6 +68,7 @@ use crate::win32::set_capture_exclusion;
 pub mod surface;
 pub mod tabs_primary;
 pub mod tabs_secondary;
+pub mod tabs_tasks;
 use surface::{draw_stealth_trigger, render_island_surface};
 
 static REGISTER_ISLAND_CLASS: Once = Once::new();
@@ -310,7 +311,19 @@ pub(super) enum HitAction {
     KillProcess(u32),
     OpenLocalPort(u16),
     // Scratchpad & Snippets Vault
-    SetNotesMode(bool),
+    /// Notes tab view: 0 = Notes, 1 = Tasks, 2 = Snippets.
+    SetNotesMode(u8),
+    // Notes → Tasks
+    FocusTaskInput,
+    AddTaskFromInput,
+    PasteTasks,
+    ToggleTask(u64),
+    DeleteTask(u64),
+    TaskReminderMenu(u64),
+    SnoozeTask(u64),
+    ClearDoneTasks,
+    CopyTasks,
+    TasksPage(i32),
     SelectScratchTab(usize),
     AddScratchTab,
     ScratchPasteClip,
@@ -426,6 +439,10 @@ pub(super) struct LocalUiView<'a> {
     pub(super) notes_view_snippets: bool,
     pub(super) snippets: &'a [snippets::Snippet],
     pub(super) snippets_offset: usize,
+    pub(super) notes_view_tasks: bool,
+    pub(super) task_input: &'a str,
+    pub(super) task_input_focused: bool,
+    pub(super) tasks_offset: usize,
     pub(super) sys_offset: usize,
     pub(super) agents_offset: usize,
     pub(super) mixer_offset: usize,
@@ -472,6 +489,7 @@ pub(super) struct RenderSnapshot {
     pub(super) vpn_entries: Vec<VpnEntry>,
     pub(super) privacy: crate::state::PrivacyState,
     pub(super) bluetooth: crate::state::BluetoothState,
+    pub(super) tasks: crate::state::TasksState,
     pub(super) audio_output_name: Option<String>,
     pub(super) fullscreen_detected: bool,
     pub(super) maximized_detected: bool,
@@ -508,6 +526,7 @@ impl RenderSnapshot {
             vpn_entries: s.vpn_entries.clone(),
             privacy: s.privacy.clone(),
             bluetooth: s.bluetooth.clone(),
+            tasks: s.tasks.clone(),
             audio_output_name: s.audio_output_name.clone(),
             fullscreen_detected: mon_st.fullscreen,
             maximized_detected: mon_st.maximized,
@@ -644,6 +663,10 @@ struct IslandInner {
     snippets_cache: Vec<snippets::Snippet>,
     snippets_loaded: bool,
     snippets_offset: usize,
+    notes_view_tasks: bool,
+    task_input: String,
+    task_input_focused: bool,
+    tasks_offset: usize,
     sys_offset: usize,
     agents_offset: usize,
     mixer_offset: usize,
@@ -805,6 +828,10 @@ impl IslandWindow {
             snippets_cache: Vec::new(),
             snippets_loaded: false,
             snippets_offset: 0,
+            notes_view_tasks: false,
+            task_input: String::new(),
+            task_input_focused: false,
+            tasks_offset: 0,
             sys_offset: 0,
             agents_offset: 0,
             mixer_offset: 0,
@@ -1027,6 +1054,174 @@ impl Drop for IslandWindow {
 }
 
 impl IslandInner {
+    /// Change the task list, save it and repaint.
+    fn edit_tasks(&mut self, f: impl FnOnce(&mut crate::state::TasksState)) {
+        let saved = if let Ok(mut s) = self.state.lock() {
+            f(&mut s.tasks);
+            s.dirty_island = true;
+            Some(s.tasks.clone())
+        } else {
+            None
+        };
+        if let Some(t) = saved {
+            crate::services::tasks::save_tasks(&t);
+        }
+        self.local_dirty = true;
+    }
+
+    fn add_task_from_input(&mut self) {
+        let text = std::mem::take(&mut self.task_input);
+        if text.trim().is_empty() {
+            return;
+        }
+        self.edit_tasks(|t| {
+            let _ = t.add(&text);
+        });
+    }
+
+    /// Paste: a multi-line clipboard becomes one task per line; one line goes
+    /// into the input box.
+    fn paste_tasks(&mut self) {
+        let Some(text) = clipboard::get_clipboard_text() else {
+            return;
+        };
+        if text.lines().filter(|l| !l.trim().is_empty()).count() > 1 {
+            let mut n = 0;
+            self.edit_tasks(|t| n = t.add_lines(&text));
+            notifications::push_toast(
+                &self.state,
+                "Tasks",
+                format!("Added {n} tasks"),
+                None,
+                NoticeKind::Success,
+            );
+        } else {
+            let line = text.trim();
+            let room = 300usize.saturating_sub(self.task_input.chars().count());
+            self.task_input.extend(line.chars().take(room));
+            if !self.task_input_focused {
+                self.set_task_input_focus(true);
+            }
+            self.local_dirty = true;
+        }
+    }
+
+    fn handle_task_key(&mut self, vk: u16) -> bool {
+        const VK_BACK: u16 = 0x08;
+        const VK_RETURN: u16 = 0x0D;
+        const VK_ESCAPE: u16 = 0x1B;
+        const VK_V: u16 = 0x56;
+        let ctrl = unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
+        match vk {
+            VK_RETURN => {
+                self.add_task_from_input();
+                true
+            }
+            VK_ESCAPE => {
+                if self.task_input.is_empty() {
+                    self.set_task_input_focus(false);
+                } else {
+                    self.task_input.clear();
+                }
+                self.local_dirty = true;
+                true
+            }
+            VK_BACK => {
+                if ctrl {
+                    while self.task_input.ends_with(' ') {
+                        self.task_input.pop();
+                    }
+                    while let Some(c) = self.task_input.chars().next_back() {
+                        if c == ' ' {
+                            break;
+                        }
+                        self.task_input.pop();
+                    }
+                } else {
+                    self.task_input.pop();
+                }
+                self.local_dirty = true;
+                true
+            }
+            VK_V if ctrl => {
+                self.paste_tasks();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Reminder presets for one task, as a native popup.
+    fn show_task_reminder_menu(&mut self, id: u64) {
+        use crate::services::tasks::{preset_ms, when_label, RemindPreset};
+        use crate::win32::tray::{show_lines_menu, MenuLine};
+        let now = chrono::Local::now();
+        let (has_reminder, alarm_min) = self
+            .state
+            .lock()
+            .ok()
+            .map(|s| {
+                (
+                    s.tasks.items.iter().any(|t| t.id == id && t.remind_at_ms.is_some()),
+                    s.timer.alarm_draft_min,
+                )
+            })
+            .unwrap_or((false, None));
+        let mut presets: Vec<(String, RemindPreset)> = vec![
+            ("In 10 minutes".into(), RemindPreset::InMinutes(10)),
+            ("In 30 minutes".into(), RemindPreset::InMinutes(30)),
+            ("In 1 hour".into(), RemindPreset::InMinutes(60)),
+            ("In 3 hours".into(), RemindPreset::InMinutes(180)),
+            ("Tonight · 20:00".into(), RemindPreset::At { hour: 20, minute: 0 }),
+            ("Tomorrow · 09:00".into(), RemindPreset::TomorrowAt { hour: 9, minute: 0 }),
+        ];
+        if let Some(m) = alarm_min {
+            let (h, mi) = (u32::from(m / 60), u32::from(m % 60));
+            presets.push((
+                format!("At {h:02}:{mi:02} (time from Timer → Alarm)"),
+                RemindPreset::At { hour: h, minute: mi },
+            ));
+        }
+        let mut lines = vec![MenuLine::Header("Remind me".to_string())];
+        for (label, p) in &presets {
+            lines.push(MenuLine::Item(format!("{label}   —   {}", when_label(preset_ms(p, now), now))));
+        }
+        let remove_idx = if has_reminder {
+            lines.push(MenuLine::Separator);
+            lines.push(MenuLine::Item("Remove reminder".to_string()));
+            Some(lines.len() - 1)
+        } else {
+            None
+        };
+        let Some(choice) = show_lines_menu(self.hwnd, &lines) else {
+            return;
+        };
+        if Some(choice) == remove_idx {
+            self.edit_tasks(|t| {
+                if let Some(item) = t.get_mut(id) {
+                    item.remind_at_ms = None;
+                }
+            });
+            return;
+        }
+        if let Some((_, p)) = presets.get(choice.wrapping_sub(1)) {
+            let at = preset_ms(p, now);
+            self.edit_tasks(|t| {
+                if let Some(item) = t.get_mut(id) {
+                    item.remind_at_ms = Some(at);
+                    item.due_since_ms = None;
+                }
+            });
+            notifications::push_toast(
+                &self.state,
+                "Reminder set",
+                when_label(at, now),
+                None,
+                NoticeKind::Success,
+            );
+        }
+    }
+
     /// Popup listing every sound output; the chosen one becomes the default.
     fn show_output_menu(&mut self) {
         use crate::services::audio_output;
@@ -1205,6 +1400,9 @@ impl IslandInner {
     }
 
     fn set_expanded(&mut self, expand: bool, pin: bool) {
+        if !expand && self.task_input_focused {
+            self.set_task_input_focus(false);
+        }
         if !expand && self.clip_search_focused {
             self.set_clip_search_focus(false);
         }
@@ -1279,6 +1477,24 @@ impl IslandInner {
             return;
         }
         self.clip_search_focused = focused;
+        self.set_typing_window(focused);
+    }
+
+    /// Notes → Tasks input box: take or give back keyboard focus.
+    fn set_task_input_focus(&mut self, focused: bool) {
+        if self.task_input_focused == focused {
+            return;
+        }
+        if focused && self.clip_search_focused {
+            self.set_clip_search_focus(false);
+        }
+        self.task_input_focused = focused;
+        self.set_typing_window(focused);
+    }
+
+    /// Let the Island window take keyboard focus (typing) or go back to never
+    /// activating.
+    fn set_typing_window(&mut self, focused: bool) {
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             let noact = WS_EX_NOACTIVATE.0 as isize;
@@ -1309,6 +1525,9 @@ impl IslandInner {
     }
 
     fn handle_key_down(&mut self, vk: u16) -> bool {
+        if self.task_input_focused {
+            return self.handle_task_key(vk);
+        }
         if !self.clip_search_focused {
             return false;
         }
@@ -1383,6 +1602,18 @@ impl IslandInner {
     }
 
     fn handle_char(&mut self, code: u32) -> bool {
+        if self.task_input_focused {
+            if code < 0x20 || code == 0x7F {
+                return true;
+            }
+            if let Some(ch) = char::from_u32(code) {
+                if self.task_input.chars().count() < 300 {
+                    self.task_input.push(ch);
+                }
+            }
+            self.local_dirty = true;
+            return true;
+        }
         if !self.clip_search_focused {
             return false;
         }
@@ -2239,6 +2470,7 @@ impl IslandInner {
             let base_w = 486.0 + notch_extra_w;
             let base_h = match active_tab {
                 IslandTab::Files if self.show_qr => 252.0,
+                IslandTab::Scratchpad if self.notes_view_tasks => 300.0,
                 IslandTab::Mixer => 244.0,
                 IslandTab::Bluetooth => 252.0,
                 IslandTab::Controls => 236.0,
@@ -2493,6 +2725,10 @@ impl IslandInner {
             notes_view_snippets: self.notes_view_snippets,
             snippets: self.snippets_cache.as_slice(),
             snippets_offset: self.snippets_offset,
+            notes_view_tasks: self.notes_view_tasks,
+            task_input: self.task_input.as_str(),
+            task_input_focused: self.task_input_focused,
+            tasks_offset: self.tasks_offset,
             sys_offset: self.sys_offset,
             agents_offset: self.agents_offset,
             mixer_offset: self.mixer_offset,
@@ -2673,12 +2909,23 @@ impl IslandInner {
             if self.clip_search_focused {
                 self.set_clip_search_focus(false);
             }
+            if self.task_input_focused {
+                self.set_task_input_focus(false);
+            }
             if !self.expanded {
                 self.set_expanded(true, false);
             }
             return;
         };
 
+        if self.task_input_focused
+            && !matches!(
+                region.action,
+                HitAction::FocusTaskInput | HitAction::AddTaskFromInput | HitAction::PasteTasks
+            )
+        {
+            self.set_task_input_focus(false);
+        }
         if self.clip_search_focused
             && !matches!(
                 region.action,
@@ -3014,6 +3261,20 @@ impl IslandInner {
                             1,
                         ) {
                             self.downloads_offset = next;
+                            self.local_dirty = true;
+                        }
+                    }
+                    IslandTab::Scratchpad if self.notes_view_tasks => {
+                        let n = self.state.lock().map(|s| s.tasks.items.len()).unwrap_or(0);
+                        if let Some(next) = scroll_list_offset(
+                            self.tasks_offset,
+                            n,
+                            tabs_tasks::TASK_ROWS,
+                            list_delta,
+                            reverse_scroll,
+                            1,
+                        ) {
+                            self.tasks_offset = next;
                             self.local_dirty = true;
                         }
                     }
@@ -3913,11 +4174,77 @@ impl IslandInner {
                     NoticeKind::Info,
                 );
             }
-            HitAction::SetNotesMode(show_snippets) => {
+            HitAction::SetNotesMode(mode) => {
+                let show_snippets = mode == 2;
                 self.notes_view_snippets = show_snippets;
+                self.notes_view_tasks = mode == 1;
                 if show_snippets {
                     self.ensure_snippets_loaded();
                 }
+                if mode != 1 && self.task_input_focused {
+                    self.set_task_input_focus(false);
+                }
+                self.local_dirty = true;
+            }
+            HitAction::FocusTaskInput => {
+                self.set_task_input_focus(true);
+                self.local_dirty = true;
+            }
+            HitAction::AddTaskFromInput => {
+                self.add_task_from_input();
+            }
+            HitAction::PasteTasks => {
+                self.paste_tasks();
+            }
+            HitAction::ToggleTask(id) => {
+                self.edit_tasks(|t| t.toggle(id));
+            }
+            HitAction::DeleteTask(id) => {
+                self.edit_tasks(|t| t.remove(id));
+            }
+            HitAction::SnoozeTask(id) => {
+                let at = chrono::Local::now().timestamp_millis() + 10 * 60_000;
+                self.edit_tasks(|t| {
+                    if let Some(item) = t.get_mut(id) {
+                        item.remind_at_ms = Some(at);
+                        item.due_since_ms = None;
+                    }
+                });
+            }
+            HitAction::TaskReminderMenu(id) => {
+                self.show_task_reminder_menu(id);
+            }
+            HitAction::ClearDoneTasks => {
+                let mut n = 0;
+                self.edit_tasks(|t| n = t.clear_done());
+                if n > 0 {
+                    notifications::push_toast(
+                        &self.state,
+                        "Tasks",
+                        format!("Cleared {n} done task{}", if n == 1 { "" } else { "s" }),
+                        None,
+                        NoticeKind::Success,
+                    );
+                }
+            }
+            HitAction::CopyTasks => {
+                let text = self.state.lock().ok().map(|s| s.tasks.as_markdown());
+                if let Some(t) = text.filter(|t| !t.is_empty()) {
+                    let _ = clipboard::set_clipboard_text(&t);
+                    notifications::push_toast(
+                        &self.state,
+                        "Tasks",
+                        "Task list copied",
+                        None,
+                        NoticeKind::Clipboard,
+                    );
+                }
+            }
+            HitAction::TasksPage(delta) => {
+                let total = self.state.lock().map(|s| s.tasks.items.len()).unwrap_or(0);
+                let max_off = total.saturating_sub(tabs_tasks::TASK_ROWS);
+                self.tasks_offset =
+                    (self.tasks_offset as i32 + delta).clamp(0, max_off as i32) as usize;
                 self.local_dirty = true;
             }
             HitAction::CopySnippet(id) => {
@@ -4423,6 +4750,9 @@ unsafe extern "system" fn island_wnd_proc(
                     if inner.clip_search_focused {
                         inner.set_clip_search_focus(false);
                     }
+                    if inner.task_input_focused {
+                        inner.set_task_input_focus(false);
+                    }
                     return LRESULT(0);
                 }
                 WM_DROPFILES => {
@@ -4657,7 +4987,7 @@ pub(super) fn push_hit(
 pub(super) fn notice_kind_color(kind: NoticeKind, palette: &SurfacePalette) -> Rgba {
     match kind {
         NoticeKind::Success | NoticeKind::Timer => palette.success,
-        NoticeKind::Warning | NoticeKind::Power => palette.warning,
+        NoticeKind::Warning | NoticeKind::Power | NoticeKind::Task => palette.warning,
         NoticeKind::Obs => palette.danger,
         _ => palette.accent,
     }
@@ -4674,6 +5004,7 @@ pub(super) fn notice_kind_icon(kind: NoticeKind) -> IconId {
         NoticeKind::Obs => IconId::Monitor,
         NoticeKind::Power => IconId::Battery,
         NoticeKind::Bluetooth => IconId::Bluetooth,
+        NoticeKind::Task => IconId::Note,
         NoticeKind::Success => IconId::Sparkles,
         NoticeKind::Warning => IconId::Bell,
         NoticeKind::Notification | NoticeKind::Info => IconId::Bell,
@@ -4843,6 +5174,7 @@ fn target_tab_for_collapsed_state(s: &SharedState) -> Option<IslandTab> {
                 }
                 NoticeKind::Obs => return Some(IslandTab::Tools),
                 NoticeKind::Bluetooth => return Some(IslandTab::Bluetooth),
+                NoticeKind::Task => return Some(IslandTab::Scratchpad),
                 NoticeKind::Info | NoticeKind::Success | NoticeKind::Warning => {
                     let t_low = notice.title.to_ascii_lowercase();
                     if t_low.contains("download") {

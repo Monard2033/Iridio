@@ -26,6 +26,7 @@ pub mod quick_tools;
 pub mod scratchpad;
 pub mod snippets;
 pub mod system_monitor;
+pub mod tasks;
 pub mod timer;
 pub mod virtual_desktop;
 pub mod vpn;

@@ -417,6 +417,8 @@ pub enum NoticeKind {
     Power,
     /// A Bluetooth device connected / disconnected.
     Bluetooth,
+    /// A task reminder (Notes → Tasks).
+    Task,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -773,6 +775,140 @@ pub struct ScratchTab {
     pub content: String,
 }
 
+/// One task in Notes → Tasks.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TaskItem {
+    pub id: u64,
+    pub text: String,
+    #[serde(default)]
+    pub done: bool,
+    /// Local wall-clock reminder (unix ms). Cleared once it fired.
+    #[serde(default)]
+    pub remind_at_ms: Option<i64>,
+    /// When its reminder fired and it is still open: shown as due, with +10 min.
+    #[serde(default)]
+    pub due_since_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TasksState {
+    pub items: Vec<TaskItem>,
+    #[serde(default)]
+    pub next_id: u64,
+}
+
+impl TasksState {
+    /// Add one task; returns its id. Empty text is ignored.
+    pub fn add(&mut self, text: &str) -> Option<u64> {
+        let (text, done) = clean_task_line(text)?;
+        self.next_id = self.next_id.max(self.items.iter().map(|t| t.id).max().unwrap_or(0)) + 1;
+        let id = self.next_id;
+        self.items.push(TaskItem {
+            id,
+            text,
+            done,
+            remind_at_ms: None,
+            due_since_ms: None,
+        });
+        Some(id)
+    }
+
+    /// Add every non-empty line of a pasted list; returns how many were added.
+    pub fn add_lines(&mut self, text: &str) -> usize {
+        text.lines().filter(|l| self.add(l).is_some()).count()
+    }
+
+    pub fn get_mut(&mut self, id: u64) -> Option<&mut TaskItem> {
+        self.items.iter_mut().find(|t| t.id == id)
+    }
+
+    pub fn toggle(&mut self, id: u64) {
+        if let Some(t) = self.get_mut(id) {
+            t.done = !t.done;
+            if t.done {
+                t.due_since_ms = None;
+            }
+        }
+    }
+
+    pub fn remove(&mut self, id: u64) {
+        self.items.retain(|t| t.id != id);
+    }
+
+    pub fn clear_done(&mut self) -> usize {
+        let before = self.items.len();
+        self.items.retain(|t| !t.done);
+        before - self.items.len()
+    }
+
+    pub fn open_count(&self) -> usize {
+        self.items.iter().filter(|t| !t.done).count()
+    }
+
+    /// Open tasks first (due ones on top), done ones at the end.
+    pub fn sorted(&self) -> Vec<TaskItem> {
+        let mut v = self.items.clone();
+        v.sort_by_key(|t| (t.done, t.due_since_ms.is_none(), t.id));
+        v
+    }
+
+    /// Plain-text list, one "- [ ] task" per line.
+    pub fn as_markdown(&self) -> String {
+        self.sorted()
+            .iter()
+            .map(|t| format!("- [{}] {}", if t.done { "x" } else { " " }, t.text))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Mark reminders that are due at `now_ms`; returns the tasks that just became due.
+    pub fn take_due(&mut self, now_ms: i64) -> Vec<TaskItem> {
+        let mut out = Vec::new();
+        for t in &mut self.items {
+            if let Some(at) = t.remind_at_ms {
+                if at <= now_ms {
+                    t.remind_at_ms = None;
+                    if !t.done {
+                        t.due_since_ms = Some(now_ms);
+                        out.push(t.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Strip list markers ("- [ ] ", "- [x] ", "* ", "• ", "1. ") from a pasted line.
+pub fn clean_task_line(line: &str) -> Option<(String, bool)> {
+    let mut s = line.trim();
+    let mut done = false;
+    for (prefix, d) in [("- [ ]", false), ("- [x]", true), ("- [X]", true), ("[ ]", false), ("[x]", true)] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.trim_start();
+            done = d;
+            break;
+        }
+    }
+    for prefix in ["- ", "* ", "• ", "– "] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.trim_start();
+            break;
+        }
+    }
+    if let Some(dot) = s.find(". ") {
+        if dot <= 3 && s[..dot].chars().all(|c| c.is_ascii_digit()) {
+            s = s[dot + 2..].trim_start();
+        }
+    }
+    let s: String = s.chars().take(300).collect();
+    if s.trim().is_empty() {
+        None
+    } else {
+        Some((s.trim().to_string(), done))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ScratchpadState {
     pub tabs: Vec<ScratchTab>,
@@ -990,6 +1126,8 @@ pub struct SharedState {
     pub input_lang: InputLang,
     /// Paired Bluetooth devices and the radio state.
     pub bluetooth: BluetoothState,
+    /// Notes → Tasks (saved in tasks.json).
+    pub tasks: TasksState,
     /// Friendly name of the default sound output ("Speakers (Realtek(R) Audio)").
     pub audio_output_name: Option<String>,
 
@@ -1065,6 +1203,7 @@ impl SharedState {
             privacy: PrivacyState::default(),
             input_lang: InputLang::default(),
             bluetooth: BluetoothState::default(),
+            tasks: TasksState::default(),
             audio_output_name: None,
             next_id: 1,
         }
@@ -1848,6 +1987,30 @@ mod tests {
     };
     use chrono::Local;
     use crate::config::AppConfig;
+
+    #[test]
+    fn tasks_paste_remind_and_sort() {
+        use super::{clean_task_line, TasksState};
+        assert_eq!(clean_task_line("- [ ] Buy milk"), Some(("Buy milk".into(), false)));
+        assert_eq!(clean_task_line("- [x] Book flights"), Some(("Book flights".into(), true)));
+        assert_eq!(clean_task_line("2. Call the dentist"), Some(("Call the dentist".into(), false)));
+        assert_eq!(clean_task_line("• Back up the laptop"), Some(("Back up the laptop".into(), false)));
+        assert_eq!(clean_task_line("   "), None);
+        let mut t = TasksState::default();
+        assert_eq!(t.add_lines("- [ ] a\n\n- [x] b\n* c\n"), 3);
+        assert_eq!(t.open_count(), 2);
+        let c = t.items.iter().find(|i| i.text == "c").unwrap().id;
+        t.get_mut(c).unwrap().remind_at_ms = Some(1_000);
+        assert!(t.take_due(999).is_empty());
+        let due = t.take_due(1_000);
+        assert_eq!(due.len(), 1);
+        assert_eq!(t.sorted()[0].text, "c", "due task first");
+        assert_eq!(t.sorted().last().unwrap().text, "b", "done task last");
+        t.toggle(c);
+        assert!(t.get_mut(c).unwrap().due_since_ms.is_none());
+        assert_eq!(t.clear_done(), 2);
+        assert_eq!(t.as_markdown(), "- [ ] a");
+    }
 
     #[test]
     fn alarm_next_occurrence_today_or_tomorrow() {

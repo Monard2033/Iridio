@@ -7,7 +7,7 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use crate::config::AppConfig;
-use crate::services::{notifications, quick_tools, should_quit};
+use crate::services::{notifications, quick_tools, should_quit, tasks};
 use crate::state::{Alarm, AppState, NoticeKind, PomodoroPhase, TimerMode};
 
 #[link(name = "user32")]
@@ -89,6 +89,8 @@ pub fn save_alarms(alarms: &[Alarm]) {
 const ALARM_RING_SECS: u64 = 60;
 /// Title prefix of a ringing alarm notice (used to stop the chime once dismissed).
 const ALARM_NOTICE_PREFIX: &str = "Alarm";
+/// Title prefix of a task reminder notice.
+const TASK_NOTICE_PREFIX: &str = "Task";
 
 /// Play a subtle native Windows notification chime.
 pub fn play_notification_beep() {
@@ -101,7 +103,9 @@ pub fn play_notification_beep() {
 pub fn spawn(state: AppState) {
     let (sessions, minutes) = load_today_focus_stats();
     let alarms = load_alarms();
+    let saved_tasks = tasks::load_tasks();
     if let Ok(mut s) = state.lock() {
+        s.tasks = saved_tasks;
         s.focus_sessions_today = sessions;
         s.focus_minutes_today = minutes;
         s.timer.alarms = alarms;
@@ -146,6 +150,7 @@ fn run_loop(state: AppState) {
 
             let mut persist_stats: Option<(u32, u32)> = None;
             let mut persist_alarms: Option<Vec<Alarm>> = None;
+            let mut persist_tasks: Option<crate::state::TasksState> = None;
             let mut alarm_chime = false;
             let completed_msg = if let Ok(mut s) = state.lock() {
                 let mut alert: Option<String> = None;
@@ -189,11 +194,34 @@ fn run_loop(state: AppState) {
                     alarm_ring_until = Some(Instant::now() + Duration::from_secs(ALARM_RING_SECS));
                     alarm_ring_tick = 0;
                 }
+                // Task reminders (Notes → Tasks): ring like an alarm.
+                let due_tasks = s.tasks.take_due(now_ms);
+                if !due_tasks.is_empty() {
+                    for t in &due_tasks {
+                        s.push_notification("Tasks", "Task due", t.text.clone(), NoticeKind::Task);
+                        s.push_notice(
+                            format!("{TASK_NOTICE_PREFIX} · due now"),
+                            t.text.clone(),
+                            None,
+                            NoticeKind::Task,
+                        );
+                        if let Some(n) = s.active_notice.as_mut() {
+                            n.expires_at = Instant::now() + Duration::from_secs(ALARM_RING_SECS);
+                        }
+                    }
+                    s.dirty_island = true;
+                    persist_tasks = Some(s.tasks.clone());
+                    alarm_ring_until = Some(Instant::now() + Duration::from_secs(ALARM_RING_SECS));
+                    alarm_ring_tick = 0;
+                }
                 if let Some(until) = alarm_ring_until {
                     let still_shown = s
                         .active_notice
                         .as_ref()
-                        .map(|n| n.kind == NoticeKind::Timer && n.title.starts_with(ALARM_NOTICE_PREFIX))
+                        .map(|n| {
+                            (n.kind == NoticeKind::Timer && n.title.starts_with(ALARM_NOTICE_PREFIX))
+                                || (n.kind == NoticeKind::Task && n.title.starts_with(TASK_NOTICE_PREFIX))
+                        })
                         .unwrap_or(false);
                     if Instant::now() >= until || !still_shown {
                         alarm_ring_until = None;
@@ -280,6 +308,9 @@ fn run_loop(state: AppState) {
 
             if let Some(alarms) = persist_alarms {
                 save_alarms(&alarms);
+            }
+            if let Some(t) = persist_tasks {
+                tasks::save_tasks(&t);
             }
 
             if completed_msg.is_some() || alarm_chime {

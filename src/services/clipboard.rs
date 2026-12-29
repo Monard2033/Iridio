@@ -573,6 +573,12 @@ fn encode_rgba_to_png(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
 }
 
 /// Write UTF-8 text cleanly to the Windows clipboard as `CF_UNICODETEXT`.
+/// Current plain text on the system clipboard, if any.
+pub fn get_clipboard_text() -> Option<String> {
+    let _guard = ClipboardGuard::open().ok()?;
+    read_unicode_text()
+}
+
 pub fn set_clipboard_text(text: &str) -> Result<(), String> {
     let utf16: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let byte_len = utf16.len() * std::mem::size_of::<u16>();
