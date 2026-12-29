@@ -1,4 +1,4 @@
-## Win11Notch v0.8.3
+## Win11Notch v0.8.4
 
 Fast, ultra-low-RAM native **Windows 11 Dynamic Island / MacBook Notch**, **Detachable & Top-Bar-Dockable Taskbar**, and **Desktop Utility Suite** built in pure Rust + Win32 + Direct2D/DirectWrite.
 
@@ -6,9 +6,9 @@ Fast, ultra-low-RAM native **Windows 11 Dynamic Island / MacBook Notch**, **Deta
 
 ---
 
-### What's New in v0.8.3
+### What's New in v0.8.4
 
-Thirteen changes since v0.7.0, one version step each (the patch number rolls over after 9):
+Fourteen changes since v0.7.0, one version step each (the patch number rolls over after 9):
 
 - **0.7.1 · Fix:** clicked agent, call and notification windows come to the front.
 - **0.7.2 · Manual alarms** in the notch Timer tab.
@@ -27,6 +27,7 @@ The last five ship together in one commit:
 - **0.8.2 · Colour themes:** 12 new themes (Ember, Glacier, Velvet Night, City Lights, Deep Pine, Mulberry, Aged Vellum, Neon Grid, Deep Tide, Snowy Drift, Obsidian, True Glass), each with a light and dark variant and a matching live-wallpaper scene.
 - **0.8.3 · Sound output picker in the Music tab:** a compact in-tab selector that grows up from the output button and lists the other outputs.
 - **Fix:** click-through full-screen overlays (screen-border glows, recording frames) no longer count as fullscreen and no longer hide the bar.
+- **0.8.4 · Fix:** the taskbar window preview no longer reopens and pulses after it auto-hides; it opens only while the cursor is on the app button.
 
 ### Previous Highlights (v0.7.0)
 

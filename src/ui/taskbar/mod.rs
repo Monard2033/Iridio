@@ -695,7 +695,20 @@ impl TaskbarWindow {
                         bottom: inner.win_y + (rect.y + rect.h).round() as i32,
                     };
                     let same = inner.preview_popup.as_ref().is_some_and(|p| p.shows(&group));
-                    if same {
+                    // The bar's hover state can be stale (no WM_MOUSELEAVE when the pointer
+                    // leaves quickly): only open a preview while the real cursor is on the button,
+                    // or the popup would re-open after every auto-hide and pulse.
+                    let mut cur = POINT::default();
+                    unsafe {
+                        let _ = GetCursorPos(&mut cur);
+                    }
+                    let on_button = cur.x >= anchor.left - 2
+                        && cur.x < anchor.right + 2
+                        && cur.y >= anchor.top - 2
+                        && cur.y < anchor.bottom + 2;
+                    if !same && !on_button {
+                        // leave it closed
+                    } else if same {
                         if let Some(p) = inner.preview_popup.as_ref() {
                             p.set_anchor(anchor);
                         }
