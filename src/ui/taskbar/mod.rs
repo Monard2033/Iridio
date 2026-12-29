@@ -1,4 +1,5 @@
 mod geometry;
+mod preview;
 mod render;
 
 use std::cell::RefCell;
@@ -25,14 +26,13 @@ use windows::Win32::UI::Shell::{ExtractIconExW, ABN_POSCHANGED};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, BringWindowToTop, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyMenu, DestroyWindow, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowThreadProcessId, LoadCursorW, PostMessageW, RegisterClassExW, SetCursor,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu,
-    GWLP_USERDATA, HICON, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEALL, MA_NOACTIVATE,
+    GetWindowThreadProcessId, LoadCursorW, RegisterClassExW, SetCursor,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HICON, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEALL, MA_NOACTIVATE,
     MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
-    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WA_INACTIVE, WM_ACTIVATE,
+    SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE,
     WM_APP, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NULL, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -64,9 +64,9 @@ use geometry::{
     work_area_overlaps_bar,
 };
 use render::{
-    calendar_popup_size, capture_window_thumbnail_rgba, draw_apps_panel, draw_calendar_popup,
+    calendar_popup_size, draw_apps_panel, draw_calendar_popup,
     draw_floating_badge, draw_horizontal_dock, draw_pinned_drag_indicator, draw_tooltip_near,
-    draw_top_bar, draw_vertical_dock, draw_window_preview_card,
+    draw_top_bar, draw_vertical_dock,
 };
 
 pub(super) const WM_APPBAR_CALLBACK: u32 = WM_APP + 101;
@@ -232,8 +232,6 @@ struct TaskbarInner {
     mouse_inside: bool,
     hover_entered_at: Option<Instant>,
     preview_hwnd: Option<isize>,
-    preview_thumb: Option<(u32, u32, Vec<u8>)>,
-    preview_t: f32,
     last_anim_at: Instant,
     hover_pos: Option<(f32, f32)>,
     hovered_idx: Option<usize>,
@@ -245,6 +243,8 @@ struct TaskbarInner {
     hwheel_accum: i32,
     last_hwheel_step: Instant,
     calendar_popup: Option<CalendarPopup>,
+    /// Window previews (live thumbnails) for the hovered app button.
+    preview_popup: Option<preview::PreviewPopup>,
 
     polled_apps: Arc<Mutex<Vec<RunningApp>>>,
     apps_dirty_flag: Arc<AtomicBool>,
@@ -407,8 +407,6 @@ impl TaskbarWindow {
             mouse_inside: false,
             hover_entered_at: None,
             preview_hwnd: None,
-            preview_thumb: None,
-            preview_t: 0.0,
             last_anim_at: Instant::now(),
             hover_pos: None,
             hovered_idx: None,
@@ -423,6 +421,7 @@ impl TaskbarWindow {
             hwheel_accum: 0,
             last_hwheel_step: Instant::now() - Duration::from_secs(5),
             calendar_popup: None,
+            preview_popup: None,
             polled_apps,
             apps_dirty_flag,
             poller_stop,
@@ -488,7 +487,7 @@ impl TaskbarWindow {
         if let Ok(inner) = self.inner.try_borrow() {
             return inner.drag.is_some()
                 || inner.pinned_drag.as_ref().is_some_and(|d| d.active)
-                || (inner.preview_hwnd.is_some() && inner.preview_t < 1.0);
+                || inner.preview_popup.as_ref().is_some_and(|p| p.is_visible());
         }
         false
     }
@@ -664,43 +663,83 @@ impl TaskbarWindow {
                 None
             };
 
+            let popup_open = inner.preview_popup.as_ref().is_some_and(|p| p.is_visible());
             let ready = hovered_app_hwnd.filter(|_| {
                 inner.mouse_inside
-                    && inner
-                        .hover_entered_at
-                        .is_some_and(|t| t.elapsed().as_millis() >= PREVIEW_DEBOUNCE_MS as u128)
+                    && (popup_open
+                        || inner.hover_entered_at.is_some_and(|t| {
+                            t.elapsed().as_millis() >= PREVIEW_DEBOUNCE_MS as u128
+                        }))
             });
 
             if let Some(h) = ready {
-                if inner.preview_hwnd != Some(h) {
-                    inner.preview_hwnd = Some(h);
-                    inner.preview_thumb = capture_window_thumbnail_rgba(h, 168, 94);
-                    inner.preview_t = if cfg.reduce_motion { 1.0 } else { 0.0 };
-                    inner.last_anim_at = Instant::now();
-                    inner.local_dirty = true;
-                } else if inner.preview_t < 1.0 {
-                    let now = Instant::now();
-                    let dt = now
-                        .duration_since(inner.last_anim_at)
-                        .as_secs_f32()
-                        .clamp(0.001, 0.05);
-                    inner.last_anim_at = now;
-                    inner.preview_t = (inner.preview_t + dt / 0.085).min(1.0);
-                    inner.local_dirty = true;
-                }
-            } else if inner.preview_hwnd.is_some() {
-                // Keep preview alive while cursor is over the preview card itself
-                let over_preview_close = inner.hover_pos.is_some_and(|(hx, hy)| {
-                    inner.hit_regions.iter().any(|r| {
-                        matches!(r.target, HitTarget::PreviewClose(_)) && r.rect.contains(hx, hy)
+                let item = inner.hover_pos.and_then(|(hx, hy)| {
+                    inner.hit_regions.iter().rev().find_map(|r| match &r.target {
+                        HitTarget::AppItem {
+                            hwnd: Some(hh),
+                            group,
+                            exe_path,
+                            ..
+                        } if *hh == h && r.rect.contains(hx, hy) => {
+                            Some((group.clone(), exe_path.clone(), r.rect))
+                        }
+                        _ => None,
                     })
                 });
-                if !over_preview_close {
-                    inner.preview_hwnd = None;
-                    inner.preview_thumb = None;
-                    inner.preview_t = 0.0;
-                    inner.local_dirty = true;
+                if let Some((group, exe, rect)) = item {
+                    let group = if group.is_empty() { vec![h] } else { group };
+                    let anchor = RECT {
+                        left: inner.win_x + rect.x.round() as i32,
+                        top: inner.win_y + rect.y.round() as i32,
+                        right: inner.win_x + (rect.x + rect.w).round() as i32,
+                        bottom: inner.win_y + (rect.y + rect.h).round() as i32,
+                    };
+                    let same = inner.preview_popup.as_ref().is_some_and(|p| p.shows(&group));
+                    if same {
+                        if let Some(p) = inner.preview_popup.as_ref() {
+                            p.set_anchor(anchor);
+                        }
+                    } else {
+                        if inner.preview_popup.is_none() {
+                            inner.preview_popup =
+                                preview::PreviewPopup::create(inner.engine.clone(), cfg.hide_from_capture);
+                        }
+                        let mon = inner.monitor();
+                        let bar = RECT {
+                            left: inner.bar_screen_x,
+                            top: inner.bar_screen_y,
+                            right: inner.bar_screen_x + inner.bar_w_px,
+                            bottom: inner.bar_screen_y + inner.bar_h_px,
+                        };
+                        let side = match cfg.taskbar_position {
+                            TaskbarPosition::Detached => {
+                                let (bcx, bcy) = ((bar.left + bar.right) / 2, (bar.top + bar.bottom) / 2);
+                                let (mcx, mcy) = ((mon.left + mon.right) / 2, (mon.top + mon.bottom) / 2);
+                                if inner.bar_h_px > inner.bar_w_px {
+                                    if bcx < mcx { TaskbarPosition::Left } else { TaskbarPosition::Right }
+                                } else if bcy < mcy {
+                                    TaskbarPosition::Top
+                                } else {
+                                    TaskbarPosition::Bottom
+                                }
+                            }
+                            other => other,
+                        };
+                        let scale = taskbar_res_scale_for(&mon);
+                        let palette = SurfacePalette::for_config(&cfg);
+                        let font = resolve_font_family(cfg.font_family);
+                        if let Some(p) = inner.preview_popup.as_mut() {
+                            p.show(&group, &exe, anchor, side, bar, &mon, scale, palette, font);
+                        }
+                    }
+                    inner.preview_hwnd = Some(h);
                 }
+            }
+            if let Some(p) = inner.preview_popup.as_mut() {
+                p.tick();
+            }
+            if !inner.preview_popup.as_ref().is_some_and(|p| p.is_visible()) {
+                inner.preview_hwnd = None;
             }
         }
 
@@ -1353,8 +1392,6 @@ impl TaskbarInner {
         let mut regions = Vec::with_capacity(48);
         let hover_pos = self.hover_pos;
         let preview_hwnd = self.preview_hwnd;
-        let preview_thumb = self.preview_thumb.as_ref();
-        let preview_t = self.preview_t;
 
         let engine = self.engine.clone();
         let draw_res = self.surface.draw(&engine, |c| {
@@ -1472,30 +1509,8 @@ impl TaskbarInner {
                     } = hit.target
                     {
                         if preview_hwnd == Some(h) {
-                            let title = apps
-                                .iter()
-                                .find(|a| a.hwnd == Some(h))
-                                .map(|a| a.title.as_str())
-                                .unwrap_or(name.as_str());
-                            let close_rect = draw_window_preview_card(
-                                c,
-                                &palette,
-                                font,
-                                hit.rect,
-                                bar_rect,
-                                win_w as f32,
-                                win_h as f32,
-                                &cfg,
-                                title,
-                                preview_thumb,
-                                preview_t,
-                                hover_pos,
-                            );
-                            regions.push(HitRegion {
-                                rect: close_rect,
-                                target: HitTarget::PreviewClose(h),
-                                tooltip: None,
-                            });
+                            // The preview popup is showing: no tooltip on top.
+                            let _ = name;
                             drew_preview = true;
                         }
                     }
@@ -1710,9 +1725,10 @@ impl TaskbarInner {
                     .count();
                 if pinned_count >= 2 {
                     pd.active = true;
+                    if let Some(p) = self.preview_popup.as_mut() {
+                        p.hide();
+                    }
                     self.preview_hwnd = None;
-                    self.preview_thumb = None;
-                    self.preview_t = 0.0;
                 }
             }
             if pd.active {
@@ -1792,6 +1808,9 @@ impl TaskbarInner {
     }
 
     fn handle_lbutton_up(&mut self, x: f32, y: f32) {
+        if let Some(p) = self.preview_popup.as_mut() {
+            p.hide();
+        }
         if let Some(drag) = self.drag.take() {
             unsafe {
                 let _ = ReleaseCapture();
@@ -2070,7 +2089,6 @@ impl TaskbarInner {
             HitTarget::PreviewClose(h) => {
                 close_window(h);
                 self.preview_hwnd = None;
-                self.preview_thumb = None;
                 self.local_dirty = true;
             }
             HitTarget::DragHandle | HitTarget::Background => {}
@@ -2315,7 +2333,6 @@ impl TaskbarInner {
         self.mouse_inside = false;
         self.hover_entered_at = None;
         self.preview_hwnd = None;
-        self.preview_thumb = None;
         self.hover_pos = None;
         // The background-apps flyout deliberately stays open: it is a click-driven
         // popover (toggle button / outside click / close X), not a hover one.
@@ -2430,17 +2447,7 @@ impl TaskbarInner {
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
             let _ = SetForegroundWindow(self.hwnd);
-            let chosen = TrackPopupMenu(
-                menu,
-                TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
-                pt.x,
-                pt.y,
-                0,
-                self.hwnd,
-                None,
-            )
-            .0 as u32;
-            let _ = PostMessageW(self.hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+            let chosen = crate::ui::menu::track_hmenu(self.hwnd, menu, pt.x, pt.y, false);
             let _ = DestroyMenu(menu);
             chosen
         };

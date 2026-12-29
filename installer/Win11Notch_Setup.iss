@@ -2,7 +2,7 @@
 ; Compiles target\release\Win11Notch.exe + assets\ (fonts, icons, 3D assets) into dist\Win11Notch-<version>-Setup.exe
 
 #ifndef AppVersion
-  #define AppVersion "0.7.0"
+  #define AppVersion "0.8.3"
 #endif
 
 #define MyAppName "Win11Notch"

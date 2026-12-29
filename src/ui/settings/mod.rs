@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::config::{
     AnimationSpeed, AppConfig, ClipboardViewMode, FontChoice, IslandAlignment, IslandShape,
-    MonitorMode, MotionMode, MusicBackgroundStyle, MusicProgressStyle, PetKind, RestingMode,
+    LiveScene, MonitorMode, MotionMode, MusicBackgroundStyle, MusicProgressStyle, PetKind, RestingMode,
     SettingsTheme, SurfaceStyle, TaskbarAppsMode, TaskbarLayout, TaskbarPosition, VisualizerStyle,
 };
 use crate::services::{ai_agents, quick_tools};
@@ -361,6 +361,8 @@ pub(super) enum Action {
     SetMotion(MotionMode),
     SetVisualizer(VisualizerStyle),
     SetMusicBackground(MusicBackgroundStyle),
+    SetLiveScene(LiveScene),
+    SetLiveFps(u32),
     SetMusicProgressStyle(MusicProgressStyle),
     SetClipboardViewMode(ClipboardViewMode),
     SetFont(FontChoice),
@@ -424,6 +426,8 @@ pub(super) enum BoolField {
     MirrorNotifications,
     NotificationsClockTimes,
     FilesTabEnabled,
+    LiveWallpaper,
+    LiveWallpaperBattery,
     SendToPhoneEnabled,
     ClipboardHistoryEnabled,
     DownloadsWatchEnabled,
@@ -1558,6 +1562,13 @@ impl SettingsInner {
                         BoolField::FilesTabEnabled => {
                             s.config.files_tab_enabled = !s.config.files_tab_enabled;
                         }
+                        BoolField::LiveWallpaper => {
+                            s.config.live_wallpaper_enabled = !s.config.live_wallpaper_enabled;
+                        }
+                        BoolField::LiveWallpaperBattery => {
+                            s.config.live_wallpaper_pause_on_battery =
+                                !s.config.live_wallpaper_pause_on_battery;
+                        }
                         BoolField::SendToPhoneEnabled => {
                             s.config.send_to_phone_enabled = !s.config.send_to_phone_enabled;
                         }
@@ -1634,10 +1645,18 @@ impl SettingsInner {
             Action::SetMotion(v) => self.mutate_cfg(|c| c.motion_mode = v),
             Action::SetVisualizer(v) => self.mutate_cfg(|c| c.visualizer_style = v),
             Action::SetMusicBackground(v) => self.mutate_cfg(|c| c.music_background = v),
+            Action::SetLiveScene(v) => self.mutate_cfg(|c| c.live_wallpaper_scene = v),
+            Action::SetLiveFps(v) => self.mutate_cfg(|c| c.live_wallpaper_fps = v),
             Action::SetMusicProgressStyle(v) => self.mutate_cfg(|c| c.music_progress_style = v),
             Action::SetClipboardViewMode(v) => self.mutate_cfg(|c| c.clipboard_view_mode = v),
             Action::SetFont(v) => self.mutate_cfg(|c| c.font_family = v),
-            Action::SetSurface(v) => self.mutate_cfg(|c| c.surface = v),
+            Action::SetSurface(v) => self.mutate_cfg(|c| {
+                c.surface = v;
+                // Each theme brings the live wallpaper scene that suits it.
+                if c.live_wallpaper_enabled {
+                    c.live_wallpaper_scene = v.suggested_scene();
+                }
+            }),
             Action::SetAnimSpeed(v) => self.mutate_cfg(|c| c.animation_speed = v),
             Action::SetBarTheme(t) => self.mutate_cfg(|c| c.bar_theme = t),
             Action::SetMonitorMode(m) => self.mutate_cfg(|c| c.monitor_mode = m),

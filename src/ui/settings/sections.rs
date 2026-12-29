@@ -1,5 +1,5 @@
 use crate::config::{
-    AnimationSpeed, ClipboardViewMode, FontChoice, IslandAlignment, IslandShape, MonitorMode,
+    AnimationSpeed, ClipboardViewMode, FontChoice, IslandAlignment, IslandShape, LiveScene, MonitorMode,
     MotionMode, MusicBackgroundStyle, MusicProgressStyle, PetKind, RestingMode, SettingsTheme,
     SurfaceStyle, TaskbarAppsMode, TaskbarLayout, TaskbarPosition, VisualizerStyle,
 };
@@ -126,8 +126,8 @@ pub(super) fn build_appearance(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapsho
         })
         .collect();
     b.segmented_row(
-        "Surface",
-        "Colour family of the Taskbar, Notch and Start, in its light or dark variant",
+        "Colour theme",
+        "Colours of the Taskbar, Notch, Start, previews and menus, in the light or dark variant; with Live wallpaper on it also picks a matching scene",
         &surfaces,
     );
 
@@ -147,6 +147,37 @@ pub(super) fn build_appearance(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapsho
         .map(|&m| (m.label(), cfg.motion_mode == m, None, Action::SetMotion(m)))
         .collect();
     b.segmented_row("Motion", "Refresh cadence while animating", &motions);
+
+    b.group_title("LIVE WALLPAPER");
+    b.switch_row(
+        "Live wallpaper",
+        "Animated scene behind the desktop icons, in your accent colours; it stops drawing whenever windows cover the desktop or an app is fullscreen",
+        cfg.live_wallpaper_enabled,
+        BoolField::LiveWallpaper,
+    );
+    if cfg.live_wallpaper_enabled {
+        let scenes: Vec<_> = LiveScene::ALL
+            .iter()
+            .map(|&sc| (sc.label(), cfg.live_wallpaper_scene == sc, None, Action::SetLiveScene(sc)))
+            .collect();
+        b.segmented_row("Scene", "What the wallpaper shows", &scenes);
+        let fps_labels = [(10u32, "10 fps"), (15, "15 fps"), (24, "24 fps")];
+        let fps: Vec<_> = fps_labels
+            .iter()
+            .map(|&(v, l)| (l, cfg.live_wallpaper_fps == v, None, Action::SetLiveFps(v)))
+            .collect();
+        b.segmented_row(
+            "Frame rate",
+            "While the desktop is visible: about 6% GPU at 10 fps, 8% at 15, 12% at 24 (0% when paused)",
+            &fps,
+        );
+        b.switch_row(
+            "Pause on battery",
+            "Keep a still frame while the PC is not plugged in",
+            cfg.live_wallpaper_pause_on_battery,
+            BoolField::LiveWallpaperBattery,
+        );
+    }
 }
 
 pub(super) fn build_island(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) {

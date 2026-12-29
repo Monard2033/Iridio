@@ -30,14 +30,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow,
     GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, LoadCursorW,
     PostMessageW, RegisterClassExW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, TrackPopupMenu, EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GWLP_USERDATA,
+    ShowWindow, EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GWLP_USERDATA,
     GWL_EXSTYLE, GW_HWNDPREV, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, MA_ACTIVATE,
     MA_NOACTIVATE, MF_SEPARATOR, MF_STRING, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES,
     WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NULL, WM_RBUTTONDOWN, WM_WINDOWPOSCHANGED,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_WINDOWPOSCHANGED,
     WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -388,6 +387,9 @@ pub(super) enum HitAction {
     BtAddDevice,
     /// Popup with every sound output; picking one makes it the default.
     ShowOutputMenu,
+    /// Pick output `n` from the open list.
+    PickOutput(usize),
+    CloseOutputPicker,
     // Downloads
     OpenDownload(usize),
     RevealDownload(usize),
@@ -473,6 +475,8 @@ pub(super) struct LocalUiView<'a> {
     pub(super) agents_offset: usize,
     pub(super) mixer_offset: usize,
     pub(super) bt_offset: usize,
+    /// Open sound-output list in the Music tab.
+    pub(super) output_picker: Option<&'a [crate::services::audio_output::OutputDevice]>,
     pub(super) downloads_offset: usize,
     pub(super) vpn_offset: usize,
     pub(super) pulse_phase: f32,
@@ -703,6 +707,7 @@ struct IslandInner {
     agents_offset: usize,
     mixer_offset: usize,
     bt_offset: usize,
+    output_picker: Option<Vec<crate::services::audio_output::OutputDevice>>,
     downloads_offset: usize,
     vpn_offset: usize,
     scroll_accum: i32,
@@ -874,6 +879,7 @@ impl IslandWindow {
             agents_offset: 0,
             mixer_offset: 0,
             bt_offset: 0,
+            output_picker: None,
             downloads_offset: 0,
             vpn_offset: 0,
             scroll_accum: 0,
@@ -1451,40 +1457,38 @@ impl IslandInner {
     }
 
     /// Popup listing every sound output; the chosen one becomes the default.
+    /// Toggle the sound-output list drawn inside the Music tab.
     fn show_output_menu(&mut self) {
         use crate::services::audio_output;
-        use crate::win32::tray::{show_lines_menu, MenuLine};
-        let outs = audio_output::list_outputs();
-        if outs.is_empty() {
-            crate::services::bluetooth::open_uri("ms-settings:sound");
+        if self.output_picker.take().is_none() {
+            let outs = audio_output::list_outputs();
+            if outs.is_empty() {
+                crate::services::bluetooth::open_uri("ms-settings:sound");
+            } else {
+                self.output_picker = Some(outs);
+            }
+        }
+        self.local_dirty = true;
+    }
+
+    fn pick_output(&mut self, i: usize) {
+        use crate::services::audio_output;
+        let Some(outs) = self.output_picker.take() else {
             return;
-        }
-        let mut lines = vec![MenuLine::Header("Sound output".to_string())];
-        for o in &outs {
-            let mark = if o.is_default { "\u{2713}   " } else { "      " };
-            lines.push(MenuLine::Item(format!("{mark}{}", o.name)));
-        }
-        lines.push(MenuLine::Separator);
-        lines.push(MenuLine::Item("Sound settings".to_string()));
-        let settings_idx = lines.len() - 1;
-        match show_lines_menu(self.hwnd, &lines) {
-            Some(i) if (1..=outs.len()).contains(&i) => {
-                let o = &outs[i - 1];
-                if !o.is_default && audio_output::set_default_output(&o.id) {
-                    if let Ok(mut s) = self.state.lock() {
-                        s.audio_output_name = Some(o.name.clone());
-                        s.push_notice(
-                            "Sound output",
-                            audio_output::short_output_label(&o.name),
-                            None,
-                            crate::state::NoticeKind::Volume,
-                        );
-                        s.dirty_island = true;
-                    }
+        };
+        if let Some(o) = outs.get(i) {
+            if !o.is_default && audio_output::set_default_output(&o.id) {
+                if let Ok(mut s) = self.state.lock() {
+                    s.audio_output_name = Some(o.name.clone());
+                    s.push_notice(
+                        "Sound output",
+                        audio_output::short_output_label(&o.name),
+                        None,
+                        crate::state::NoticeKind::Volume,
+                    );
+                    s.dirty_island = true;
                 }
             }
-            Some(i) if i == settings_idx => crate::services::bluetooth::open_uri("ms-settings:sound"),
-            _ => {}
         }
         self.local_dirty = true;
     }
@@ -2002,18 +2006,9 @@ impl IslandInner {
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
             let _ = SetForegroundWindow(self.hwnd);
-            let picked = TrackPopupMenu(
-                menu,
-                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
-                pt.x,
-                pt.y,
-                0,
-                self.hwnd,
-                None,
-            );
-            let _ = PostMessageW(self.hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+            let picked = crate::ui::menu::track_hmenu(self.hwnd, menu, pt.x, pt.y, true);
             let _ = DestroyMenu(menu);
-            picked.0 as u32
+            picked
         };
 
         if cmd == 0 {
@@ -3011,6 +3006,7 @@ impl IslandInner {
             agents_offset: self.agents_offset,
             mixer_offset: self.mixer_offset,
             bt_offset: self.bt_offset,
+            output_picker: self.output_picker.as_deref(),
             downloads_offset: self.downloads_offset,
             vpn_offset: self.vpn_offset,
             pulse_phase: self.pulse_phase,
@@ -3836,6 +3832,15 @@ impl IslandInner {
     }
 
     fn execute_action(&mut self, action: HitAction) {
+        if self.output_picker.is_some()
+            && !matches!(action, HitAction::PickOutput(_) | HitAction::ShowOutputMenu)
+        {
+            self.output_picker = None;
+            self.local_dirty = true;
+            if matches!(action, HitAction::CloseOutputPicker) {
+                return;
+            }
+        }
         match action {
             HitAction::ExpandIsland => {
                 let my_key = self.monitor_key();
@@ -4919,6 +4924,10 @@ impl IslandInner {
             HitAction::ShowOutputMenu => {
                 self.show_output_menu();
             }
+            HitAction::PickOutput(i) => {
+                self.pick_output(i);
+            }
+            HitAction::CloseOutputPicker => {}
             HitAction::MixerPage(delta) => {
                 let total = self
                     .state

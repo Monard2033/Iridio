@@ -180,6 +180,33 @@ impl VisualizerStyle {
     }
 }
 
+/// Built-in animated scene for the live wallpaper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LiveScene {
+    Aurora,
+    Waves,
+    Starfield,
+    Bokeh,
+}
+
+impl LiveScene {
+    pub const ALL: &'static [LiveScene] = &[
+        LiveScene::Aurora,
+        LiveScene::Waves,
+        LiveScene::Starfield,
+        LiveScene::Bokeh,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LiveScene::Aurora => "Aurora",
+            LiveScene::Waves => "Waves",
+            LiveScene::Starfield => "Starfield",
+            LiveScene::Bokeh => "Bokeh",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MusicBackgroundStyle {
     AlbumColours,
@@ -309,12 +336,37 @@ pub enum SurfaceStyle {
     Candy,
     PureWhite,
     Frost,
+    // Themes (each with a dark and a light variant and a suggested live wallpaper)
+    Ember,
+    Glacier,
+    VelvetNight,
+    CityLights,
+    DeepPine,
+    Mulberry,
+    AgedVellum,
+    NeonGrid,
+    DeepTide,
+    SnowyDrift,
+    Obsidian,
+    TrueGlass,
 }
 
 impl SurfaceStyle {
     pub const ALL: &'static [SurfaceStyle] = &[
-        SurfaceStyle::Glass,
+        SurfaceStyle::Ember,
+        SurfaceStyle::Glacier,
+        SurfaceStyle::VelvetNight,
+        SurfaceStyle::CityLights,
+        SurfaceStyle::DeepPine,
+        SurfaceStyle::Mulberry,
+        SurfaceStyle::AgedVellum,
+        SurfaceStyle::NeonGrid,
+        SurfaceStyle::DeepTide,
         SurfaceStyle::Graphite,
+        SurfaceStyle::SnowyDrift,
+        SurfaceStyle::Obsidian,
+        SurfaceStyle::TrueGlass,
+        SurfaceStyle::Glass,
         SurfaceStyle::Acrylic,
         SurfaceStyle::PureBlack,
         SurfaceStyle::Rose,
@@ -323,6 +375,35 @@ impl SurfaceStyle {
         SurfaceStyle::Sakura,
         SurfaceStyle::Candy,
     ];
+
+    /// The live wallpaper scene that suits this theme.
+    pub fn suggested_scene(self) -> LiveScene {
+        match self {
+            SurfaceStyle::Ember => LiveScene::Bokeh,
+            SurfaceStyle::Glacier => LiveScene::Aurora,
+            SurfaceStyle::VelvetNight => LiveScene::Starfield,
+            SurfaceStyle::CityLights => LiveScene::Bokeh,
+            SurfaceStyle::DeepPine => LiveScene::Aurora,
+            SurfaceStyle::Mulberry => LiveScene::Waves,
+            SurfaceStyle::AgedVellum => LiveScene::Waves,
+            SurfaceStyle::NeonGrid => LiveScene::Waves,
+            SurfaceStyle::DeepTide => LiveScene::Waves,
+            SurfaceStyle::Graphite => LiveScene::Starfield,
+            SurfaceStyle::SnowyDrift => LiveScene::Bokeh,
+            SurfaceStyle::Obsidian => LiveScene::Starfield,
+            SurfaceStyle::TrueGlass => LiveScene::Aurora,
+            SurfaceStyle::Glass => LiveScene::Aurora,
+            SurfaceStyle::Acrylic => LiveScene::Aurora,
+            SurfaceStyle::PureBlack => LiveScene::Starfield,
+            SurfaceStyle::PureWhite => LiveScene::Starfield,
+            SurfaceStyle::Frost => LiveScene::Aurora,
+            SurfaceStyle::Rose => LiveScene::Bokeh,
+            SurfaceStyle::Lavender => LiveScene::Aurora,
+            SurfaceStyle::Peach => LiveScene::Waves,
+            SurfaceStyle::Sakura => LiveScene::Bokeh,
+            SurfaceStyle::Candy => LiveScene::Waves,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -337,6 +418,18 @@ impl SurfaceStyle {
             SurfaceStyle::Candy => "Candy",
             SurfaceStyle::PureWhite => "Pure White",
             SurfaceStyle::Frost => "Frost",
+            SurfaceStyle::Ember => "Ember",
+            SurfaceStyle::Glacier => "Glacier",
+            SurfaceStyle::VelvetNight => "Velvet Night",
+            SurfaceStyle::CityLights => "City Lights",
+            SurfaceStyle::DeepPine => "Deep Pine",
+            SurfaceStyle::Mulberry => "Mulberry",
+            SurfaceStyle::AgedVellum => "Aged Vellum",
+            SurfaceStyle::NeonGrid => "Neon Grid",
+            SurfaceStyle::DeepTide => "Deep Tide",
+            SurfaceStyle::SnowyDrift => "Snowy Drift",
+            SurfaceStyle::Obsidian => "Obsidian",
+            SurfaceStyle::TrueGlass => "True Glass",
         }
     }
 }
@@ -682,6 +775,15 @@ pub struct AppConfig {
     pub dnd_active: bool,
     pub eye_care_enabled: bool,
     pub eye_care_interval_min: u32,
+
+    // --- Live wallpaper ---
+    /// Animated scene drawn behind the desktop icons.
+    pub live_wallpaper_enabled: bool,
+    pub live_wallpaper_scene: LiveScene,
+    /// Frames per second while it is visible (10..=24).
+    pub live_wallpaper_fps: u32,
+    /// Stop animating while the PC runs on battery.
+    pub live_wallpaper_pause_on_battery: bool,
 }
 
 impl Default for AppConfig {
@@ -792,6 +894,10 @@ impl Default for AppConfig {
             dnd_active: false,
             eye_care_enabled: false,
             eye_care_interval_min: 20,
+            live_wallpaper_enabled: false,
+            live_wallpaper_scene: LiveScene::Aurora,
+            live_wallpaper_fps: 15,
+            live_wallpaper_pause_on_battery: true,
         }
     }
 }
@@ -820,6 +926,7 @@ impl AppConfig {
             self.ai_hook_port = 47824;
         }
         self.eye_care_interval_min = self.eye_care_interval_min.clamp(5, 120);
+        self.live_wallpaper_fps = self.live_wallpaper_fps.clamp(10, 24);
     }
 
     /// Return `true` if notifications from `app` are excluded by the user.

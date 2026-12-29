@@ -114,5 +114,7 @@ pub fn spawn_all(state: AppState) {
     privacy::spawn(state.clone());
     input_lang::spawn(state.clone());
     calendar::spawn(state.clone());
+    crate::ui::wallpaper::spawn(state.clone());
+    crate::ui::menu::set_state(state.clone());
     ai_agents::spawn(state);
 }

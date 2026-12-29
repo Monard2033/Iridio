@@ -507,6 +507,12 @@ unsafe fn eval_window_state(
     if is_shell_ignored_class(&class_name) {
         return None;
     }
+    // Click-through overlays (screen-border glows, recording frames, HUDs) are
+    // not apps: a full-screen one must not count as a fullscreen window.
+    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    if ex & 0x20 != 0 && ex & 0x8_0000 != 0 {
+        return None;
+    }
 
     let is_maximized = IsZoomed(hwnd).as_bool();
 

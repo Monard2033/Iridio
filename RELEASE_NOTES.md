@@ -1,4 +1,4 @@
-## Win11Notch v0.7.0
+## Win11Notch v0.8.3
 
 Fast, ultra-low-RAM native **Windows 11 Dynamic Island / MacBook Notch**, **Detachable & Top-Bar-Dockable Taskbar**, and **Desktop Utility Suite** built in pure Rust + Win32 + Direct2D/DirectWrite.
 
@@ -6,7 +6,29 @@ Fast, ultra-low-RAM native **Windows 11 Dynamic Island / MacBook Notch**, **Deta
 
 ---
 
-### What's New in v0.7.0
+### What's New in v0.8.3
+
+Thirteen changes since v0.7.0, one version step each (the patch number rolls over after 9):
+
+- **0.7.1 · Fix:** clicked agent, call and notification windows come to the front.
+- **0.7.2 · Manual alarms** in the notch Timer tab.
+- **0.7.3 · Fix:** the theme tile shows the mode a tap switches to.
+- **0.7.4 · Fix:** the external DDC/CI brightness slider stays listed; adds `tools/ddc.ps1`.
+- **0.7.5 · Fix:** one visible size for taskbar tray icons and text.
+- **0.7.6 · Bluetooth tab** and sound output picker.
+- **0.7.7 · Notes → Tasks** with reminders.
+- **0.7.8 · Calendar tab** with your own events and reminders.
+
+The last five ship together in one commit:
+
+- **0.7.9 · Live wallpaper (`src/ui/wallpaper.rs`):** built-in animated scenes (Aurora, Waves, Starfield, Bokeh) behind the desktop icons, in the theme colours, at 10/15/24 fps. Pauses when windows cover the desktop, in fullscreen/presentation and on battery. Needs the new app manifest (`assets/Win11Notch.manifest`) to show behind the icons on Windows 11 24H2+.
+- **0.8.0 · Taskbar window previews (`src/ui/taskbar/preview.rs`):** a separate popup with live DWM thumbnails of each window; stays open while the pointer moves from the icon onto it; click to focus, X or middle-click to close.
+- **0.8.1 · Themed menus (`src/ui/menu.rs`):** every right-click menu (jump lists, tray, clipboard, network, keyboard language) is drawn by the app in the current theme, with submenus and keyboard navigation, and stays above the Island.
+- **0.8.2 · Colour themes:** 12 new themes (Ember, Glacier, Velvet Night, City Lights, Deep Pine, Mulberry, Aged Vellum, Neon Grid, Deep Tide, Snowy Drift, Obsidian, True Glass), each with a light and dark variant and a matching live-wallpaper scene.
+- **0.8.3 · Sound output picker in the Music tab:** a compact in-tab selector that grows up from the output button and lists the other outputs.
+- **Fix:** click-through full-screen overlays (screen-border glows, recording frames) no longer count as fullscreen and no longer hide the bar.
+
+### Previous Highlights (v0.7.0)
 
 - **Taffy Flexbox / CSS Grid Layout Engine (`src/ui/layout.rs`, `Cargo.toml`):**
   - Added pure-Rust `taffy = "0.7"` CSS Flexbox & Grid layout bridge over Direct2D for crisp, overlap-free UI layout across Island tabs and controls.

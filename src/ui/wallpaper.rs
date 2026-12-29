@@ -1,0 +1,803 @@
+//! Live wallpaper: a built-in animated scene drawn behind the desktop icons.
+//!
+//! One child window per monitor is parented into Explorer's wallpaper host
+//! (the `WorkerW` that Progman creates after message 0x052C). Each window
+//! renders through Direct2D: the soft scene is drawn into a quarter-resolution
+//! layer and stretched (cheap on the GPU), and stars are drawn at full size.
+//!
+//! It only animates while the desktop of that monitor can be seen: a window
+//! covering it, a fullscreen app / presentation, or running on battery (when
+//! that setting is on) stops drawing entirely, so it costs nothing then.
+
+use std::time::{Duration, Instant};
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{
+    BOOL, COLORREF, D2DERR_RECREATE_TARGET, HWND, LPARAM, LRESULT, RECT, WPARAM,
+};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Gdi::{RedrawWindow, ValidateRect, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Shell::{
+    SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, FindWindowExW,
+    FindWindowW, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    IsWindow, IsWindowVisible, MsgWaitForMultipleObjects, PeekMessageW, RegisterClassW,
+    SendMessageTimeoutW, SetLayeredWindowAttributes, SetWindowPos, TranslateMessage, GWL_EXSTYLE,
+    LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_LAYERED, HTTRANSPARENT, MSG, PM_REMOVE,
+    QS_ALLINPUT, SMTO_NORMAL, WM_ERASEBKGND, WM_NCHITTEST, WM_PAINT, WNDCLASSW, WS_CHILD,
+    WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_VISIBLE,
+};
+
+use crate::config::LiveScene;
+use crate::services::should_quit;
+use crate::state::AppState;
+use crate::theme::{Rgba, SurfacePalette};
+use crate::win32::d2d::{Canvas, D2dEngine, HwndD2dSurface, ScaledLayer};
+use crate::win32::dpi::{self, MonitorRect};
+
+/// The soft scene layer is drawn at 1/LAYER_DIV of the monitor size.
+const LAYER_DIV: u32 = 4;
+const CHECK_EVERY: Duration = Duration::from_millis(750);
+
+pub fn spawn(state: AppState) {
+    let _ = std::thread::Builder::new()
+        .name("nm-wallpaper".into())
+        .spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(state)));
+        });
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Settings {
+    enabled: bool,
+    scene: LiveScene,
+    fps: u32,
+    pause_on_battery: bool,
+    accent: (u32, u32, u32),
+    light: bool,
+}
+
+struct Screen {
+    mon: MonitorRect,
+    hwnd: HWND,
+    surface: HwndD2dSurface,
+    layer: Option<ScaledLayer>,
+    covered: bool,
+    drawn: bool,
+}
+
+fn read_settings(state: &AppState) -> Option<Settings> {
+    let s = state.lock().ok()?;
+    let c = &s.config;
+    let pal = SurfacePalette::for_config(c);
+    Some(Settings {
+        enabled: c.live_wallpaper_enabled,
+        scene: c.live_wallpaper_scene,
+        fps: c.live_wallpaper_fps.clamp(10, 24),
+        pause_on_battery: c.live_wallpaper_pause_on_battery,
+        accent: (
+            (pal.accent.r * 255.0) as u32,
+            (pal.accent.g * 255.0) as u32,
+            (pal.accent.b * 255.0) as u32,
+        ),
+        light: pal.is_light,
+    })
+}
+
+fn run(state: AppState) {
+    // Wait for the rest of the app to come up first.
+    std::thread::sleep(Duration::from_millis(1500));
+    let Ok(engine) = D2dEngine::new() else {
+        return;
+    };
+    register_class();
+
+    let mut screens: Vec<Screen> = Vec::new();
+    let mut host: Option<Host> = None;
+    let mut monitors: Vec<(i32, i32, i32, i32)> = Vec::new();
+    let mut cfg: Option<Settings> = None;
+    let mut colors = Colors::from_accent((0x3B, 0x82, 0xF6), false);
+    let stars = make_stars(280);
+    let motes = make_motes(22);
+    let mut anim_t = 0.0f64;
+    let mut last_frame = Instant::now();
+    let mut next_check = Instant::now();
+    let mut paused_all = true;
+
+    loop {
+        pump_messages();
+        if should_quit(&state) {
+            break;
+        }
+        let now = Instant::now();
+        if now >= next_check {
+            next_check = now + CHECK_EVERY;
+            let new_cfg = read_settings(&state);
+            let enabled = new_cfg.map(|c| c.enabled).unwrap_or(false);
+            if !enabled {
+                if !screens.is_empty() {
+                    teardown(&mut screens, host);
+                }
+                cfg = new_cfg;
+                wait(500);
+                continue;
+            }
+            let c = new_cfg.unwrap_or(Settings {
+                enabled: true,
+                scene: LiveScene::Aurora,
+                fps: 15,
+                pause_on_battery: true,
+                accent: (0x3B, 0x82, 0xF6),
+                light: false,
+            });
+            if cfg.map(|o| (o.accent, o.light, o.scene)) != Some((c.accent, c.light, c.scene)) {
+                colors = Colors::from_accent(c.accent, c.light);
+                for s in &mut screens {
+                    s.drawn = false;
+                }
+            }
+            cfg = Some(c);
+
+            // (Re)attach when Explorer restarted or the monitors changed.
+            let mons = dpi::all_monitors();
+            let key: Vec<(i32, i32, i32, i32)> =
+                mons.iter().map(|m| (m.left, m.top, m.right, m.bottom)).collect();
+            let host_ok = host.is_some_and(|h| unsafe { IsWindow(h.parent) }.as_bool());
+            if !host_ok || key != monitors || screens.is_empty() {
+                teardown(&mut screens, host);
+                host = find_wallpaper_host();
+                monitors = key;
+                if let Some(h) = host {
+                    screens = create_screens(&engine, h, &mons);
+                }
+            }
+
+            // When to stop drawing
+            let busy = fullscreen_busy();
+            let battery = c.pause_on_battery && on_battery();
+            paused_all = busy || battery;
+            if !paused_all {
+                let rects: Vec<RECT> = visible_window_rects();
+                for s in &mut screens {
+                    s.covered = monitor_covered(&s.mon, &rects);
+                }
+            }
+        }
+
+        let Some(c) = cfg.filter(|c| c.enabled) else {
+            wait(250);
+            continue;
+        };
+        let animate = !paused_all && screens.iter().any(|s| !s.covered);
+        let frame = Duration::from_secs_f64(1.0 / f64::from(c.fps));
+        let since = now.saturating_duration_since(last_frame);
+        let need_first = screens.iter().any(|s| !s.drawn);
+        if (animate && since >= frame) || need_first {
+            if animate {
+                anim_t += since.as_secs_f64().min(0.25);
+            }
+            last_frame = now;
+            for s in &mut screens {
+                if (animate && !s.covered) || !s.drawn {
+                    render(&engine, s, c.scene, &colors, anim_t as f32, &stars, &motes);
+                }
+            }
+        }
+        let wait_ms = if animate {
+            frame.saturating_sub(Instant::now().saturating_duration_since(last_frame))
+                .as_millis()
+                .clamp(1, 100) as u32
+        } else {
+            250
+        };
+        wait(wait_ms);
+    }
+    teardown(&mut screens, host);
+}
+
+fn wait(ms: u32) {
+    unsafe {
+        let _ = MsgWaitForMultipleObjects(None, false, ms, QS_ALLINPUT);
+    }
+}
+
+fn pump_messages() {
+    unsafe {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Windows: host, child windows, teardown
+// ---------------------------------------------------------------------------
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_PAINT => {
+            let _ = ValidateRect(hwnd, None);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+fn register_class() {
+    unsafe {
+        let Ok(hinst) = GetModuleHandleW(None) else {
+            return;
+        };
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hinst.into(),
+            lpszClassName: w!("NotchMonardLiveWallpaper"),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+    }
+}
+
+fn class_of(h: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetClassNameW(h, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// Where the wallpaper windows go.
+#[derive(Clone, Copy)]
+struct Host {
+    /// Parent of the wallpaper windows.
+    parent: HWND,
+    /// Windows 11 24H2+ ("raised desktop"): Progman's icon view and WorkerW;
+    /// the wallpaper must be a layered child placed between them.
+    raised: Option<(HWND, HWND)>,
+}
+
+/// Explorer's window that sits under the desktop icons.
+fn find_wallpaper_host() -> Option<Host> {
+    unsafe {
+        let progman = FindWindowW(w!("Progman"), PCWSTR::null()).ok()?;
+        // Ask Explorer to create the WorkerW behind the icons.
+        let mut res = 0usize;
+        SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, Some(&mut res));
+        SendMessageTimeoutW(progman, 0x052C, WPARAM(0), LPARAM(0), SMTO_NORMAL, 1000, Some(&mut res));
+        // Windows 11 24H2+: WorkerW is a child of Progman, below the icon view.
+        if let Ok(wk) = FindWindowExW(progman, None, w!("WorkerW"), PCWSTR::null()) {
+            if !wk.0.is_null() {
+                let defview = FindWindowExW(progman, None, w!("SHELLDLL_DefView"), PCWSTR::null())
+                    .unwrap_or_default();
+                return Some(Host {
+                    parent: progman,
+                    raised: Some((defview, wk)),
+                });
+            }
+        }
+        // Older builds: the top-level WorkerW right after the one holding the icons.
+        let mut found = HWND::default();
+        unsafe extern "system" fn find_defview(h: HWND, lp: LPARAM) -> BOOL {
+            let out = &mut *(lp.0 as *mut HWND);
+            if let Ok(dv) = FindWindowExW(h, None, w!("SHELLDLL_DefView"), PCWSTR::null()) {
+                if !dv.0.is_null() {
+                    if let Ok(next) = FindWindowExW(None, h, w!("WorkerW"), PCWSTR::null()) {
+                        *out = next;
+                    }
+                    return BOOL(0);
+                }
+            }
+            BOOL(1)
+        }
+        let _ = EnumWindows(Some(find_defview), LPARAM(&mut found as *mut HWND as isize));
+        (!found.0.is_null()).then_some(Host {
+            parent: found,
+            raised: None,
+        })
+    }
+}
+
+fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect]) -> Vec<Screen> {
+    let mut host_rc = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(host.parent, &mut host_rc);
+    }
+    let ex = if host.raised.is_some() {
+        WS_EX_NOACTIVATE | WS_EX_LAYERED
+    } else {
+        WS_EX_NOACTIVATE
+    };
+    let mut out = Vec::new();
+    let Ok(hinst) = (unsafe { GetModuleHandleW(None) }) else {
+        return out;
+    };
+    for m in mons {
+        let (w, h) = (m.width(), m.height());
+        let hwnd = unsafe {
+            CreateWindowExW(
+                ex,
+                w!("NotchMonardLiveWallpaper"),
+                w!("NotchMonard Live Wallpaper"),
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+                m.left - host_rc.left,
+                m.top - host_rc.top,
+                w,
+                h,
+                host.parent,
+                None,
+                hinst,
+                None,
+            )
+        };
+        let Ok(hwnd) = hwnd else { continue };
+        if let Some((defview, workerw)) = host.raised {
+            unsafe {
+                let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+                if !defview.0.is_null() {
+                    // Just below the icons...
+                    let _ = SetWindowPos(hwnd, defview, 0, 0, 0, 0, flags);
+                }
+                // ...and above Explorer's own wallpaper.
+                let _ = SetWindowPos(workerw, hwnd, 0, 0, 0, 0, flags);
+            }
+        }
+        match HwndD2dSurface::new(engine, hwnd, w as u32, h as u32) {
+            Ok(surface) => out.push(Screen {
+                mon: *m,
+                hwnd,
+                surface,
+                layer: None,
+                covered: false,
+                drawn: false,
+            }),
+            Err(_) => unsafe {
+                let _ = DestroyWindow(hwnd);
+            },
+        }
+    }
+    out
+}
+
+fn teardown(screens: &mut Vec<Screen>, host: Option<Host>) {
+    if screens.is_empty() {
+        return;
+    }
+    for s in screens.drain(..) {
+        drop(s.layer);
+        drop(s.surface);
+        unsafe {
+            let _ = DestroyWindow(s.hwnd);
+        }
+    }
+    // Let Explorer paint the normal wallpaper again.
+    if let Some(h) = host {
+        let target = h.raised.map(|(_, wk)| wk).unwrap_or(h.parent);
+        unsafe {
+            let _ = RedrawWindow(
+                target,
+                None,
+                None,
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// When to pause
+// ---------------------------------------------------------------------------
+
+fn fullscreen_busy() -> bool {
+    match unsafe { SHQueryUserNotificationState() } {
+        Ok(s) => s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE,
+        Err(_) => false,
+    }
+}
+
+fn on_battery() -> bool {
+    let mut st = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut st) }.is_ok() && st.ACLineStatus == 0
+}
+
+/// Rectangles of visible app windows (not ours, not the desktop / shell).
+fn visible_window_rects() -> Vec<RECT> {
+    struct Ctx {
+        pid: u32,
+        out: Vec<RECT>,
+    }
+    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
+        let ctx = &mut *(lp.0 as *mut Ctx);
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == ctx.pid {
+            return BOOL(1);
+        }
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        if ex & WS_EX_TOOLWINDOW.0 != 0 {
+            return BOOL(1);
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(
+            h,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut u32 as *mut _,
+            std::mem::size_of::<u32>() as u32,
+        );
+        if cloaked != 0 {
+            return BOOL(1);
+        }
+        let cls = class_of(h);
+        if matches!(
+            cls.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return BOOL(1);
+        }
+        let mut rc = RECT::default();
+        if DwmGetWindowAttribute(
+            h,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut rc as *mut RECT as *mut _,
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_err()
+        {
+            let _ = GetWindowRect(h, &mut rc);
+        }
+        if rc.right - rc.left > 40 && rc.bottom - rc.top > 40 {
+            ctx.out.push(rc);
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx {
+        pid: unsafe { GetCurrentProcessId() },
+        out: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    ctx.out
+}
+
+/// True when windows hide (almost) all of the monitor: checked on a 16x10 grid.
+fn monitor_covered(m: &MonitorRect, rects: &[RECT]) -> bool {
+    const GX: i32 = 16;
+    const GY: i32 = 10;
+    let mut hidden = 0;
+    for gy in 0..GY {
+        for gx in 0..GX {
+            let px = m.left + (m.width() * (2 * gx + 1)) / (2 * GX);
+            let py = m.top + (m.height() * (2 * gy + 1)) / (2 * GY);
+            if rects
+                .iter()
+                .any(|r| px >= r.left && px < r.right && py >= r.top && py < r.bottom)
+            {
+                hidden += 1;
+            }
+        }
+    }
+    hidden * 100 >= GX * GY * 96
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+struct Colors {
+    bg: Rgba,
+    deep: Rgba,
+    c: [Rgba; 3],
+    light: bool,
+}
+
+impl Colors {
+    fn from_accent(accent: (u32, u32, u32), light: bool) -> Self {
+        let (h, s0, _) = rgb_to_hsl(
+            accent.0 as f32 / 255.0,
+            accent.1 as f32 / 255.0,
+            accent.2 as f32 / 255.0,
+        );
+        // A grey accent (Obsidian) keeps the scene grey instead of tinting it.
+        let grey = s0 < 0.15;
+        let (sat, lum) = match (grey, light) {
+            (true, true) => (0.06, 0.60),
+            (true, false) => (0.06, 0.52),
+            (false, true) => (0.70, 0.62),
+            (false, false) => (0.72, 0.55),
+        };
+        let at = |dh: f32| hsl(h + dh, sat, lum);
+        Self {
+            bg: if light {
+                Rgba::from_hex(0xEEF2F9)
+            } else {
+                Rgba::from_hex(0x05070D)
+            },
+            deep: if light {
+                hsl(h, if grey { 0.05 } else { 0.55 }, 0.86)
+            } else {
+                hsl(h, if grey { 0.05 } else { 0.60 }, 0.13)
+            },
+            c: [at(0.0), at(48.0), at(-52.0)],
+            light,
+        }
+    }
+}
+
+fn rgb_to_hsl(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) * 0.5;
+    if (max - min).abs() < 1e-5 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let h = if max == r {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h * 60.0, s, l)
+}
+
+fn hsl(h: f32, s: f32, l: f32) -> Rgba {
+    let h = h.rem_euclid(360.0) / 360.0;
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let f = |mut t: f32| {
+        t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    Rgba {
+        r: f(h + 1.0 / 3.0),
+        g: f(h),
+        b: f(h - 1.0 / 3.0),
+        a: 1.0,
+    }
+}
+
+struct Star {
+    x: f32,
+    y: f32,
+    z: f32,
+    tw: f32,
+    ph: f32,
+}
+
+struct Mote {
+    x: f32,
+    y: f32,
+    size: f32,
+    speed: f32,
+    ph: f32,
+    color: usize,
+}
+
+struct Lcg(u32);
+impl Lcg {
+    fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (self.0 >> 8) as f32 / (1u32 << 24) as f32
+    }
+}
+
+fn make_stars(n: usize) -> Vec<Star> {
+    let mut r = Lcg(0x5EED_1234);
+    (0..n)
+        .map(|_| Star {
+            x: r.next(),
+            y: r.next(),
+            z: 0.25 + 0.75 * r.next() * r.next(),
+            tw: 0.4 + 1.6 * r.next(),
+            ph: r.next() * 6.283,
+        })
+        .collect()
+}
+
+fn make_motes(n: usize) -> Vec<Mote> {
+    let mut r = Lcg(0xB0CE_0042);
+    (0..n)
+        .map(|i| Mote {
+            x: r.next(),
+            y: r.next() * 1.3,
+            size: 0.03 + 0.08 * r.next(),
+            speed: 0.004 + 0.010 * r.next(),
+            ph: r.next() * 6.283,
+            color: i % 3,
+        })
+        .collect()
+}
+
+fn render(
+    engine: &D2dEngine,
+    s: &mut Screen,
+    scene: LiveScene,
+    col: &Colors,
+    t: f32,
+    stars: &[Star],
+    motes: &[Mote],
+) {
+    let (w, h) = (s.surface.width() as f32, s.surface.height() as f32);
+    if s.layer.is_none() {
+        s.layer = s
+            .surface
+            .create_layer((w as u32 / LAYER_DIV).max(1), (h as u32 / LAYER_DIV).max(1))
+            .ok();
+    }
+    if let Some(layer) = &s.layer {
+        let (lw, lh) = (layer.width() as f32, layer.height() as f32);
+        let _ = layer.draw(engine, |c| match scene {
+            LiveScene::Aurora => draw_aurora(c, lw, lh, t, col),
+            LiveScene::Waves => draw_waves(c, lw, lh, t, col),
+            LiveScene::Starfield => draw_nebula(c, lw, lh, t, col),
+            LiveScene::Bokeh => draw_bokeh(c, lw, lh, t, col, motes),
+        });
+    }
+    s.surface.begin_draw();
+    {
+        let c = s.surface.canvas(engine);
+        match &s.layer {
+            Some(layer) => layer.blit(&c, 0.0, 0.0, w, h),
+            None => c.fill_rect(0.0, 0.0, w, h, col.bg),
+        }
+        if scene == LiveScene::Starfield {
+            draw_stars(&c, w, h, t, col, stars, s.mon.scale());
+        }
+    }
+    match s.surface.end_draw() {
+        Ok(()) => s.drawn = true,
+        Err(e) if e.code() == D2DERR_RECREATE_TARGET => {
+            s.layer = None;
+            let _ = s.surface.recreate(engine);
+        }
+        Err(_) => {}
+    }
+}
+
+fn draw_aurora(c: &Canvas<'_>, w: f32, h: f32, t: f32, col: &Colors) {
+    c.fill_rect(0.0, 0.0, w, h, col.bg);
+    c.fill_radial_glow(w * 0.5, h * 1.05, w * 0.9, h * 0.7, col.deep, col.deep.with_alpha(0.0));
+    let a = if col.light { 0.40 } else { 0.52 };
+    for i in 0..5 {
+        let fi = i as f32;
+        let k = col.c[i % 3];
+        let cx = w * (0.5 + 0.42 * (t * 0.021 * (1.0 + fi * 0.17) + fi * 1.9).sin());
+        let cy = h * (0.38 + 0.22 * (t * 0.017 * (1.0 + fi * 0.23) + fi * 0.7).cos());
+        let rx = w * (0.38 + 0.10 * (t * 0.013 + fi).sin());
+        let ry = h * (0.30 + 0.08 * (t * 0.011 + fi * 2.1).cos());
+        c.fill_radial_glow(cx, cy, rx, ry, k.with_alpha(a), k.with_alpha(0.0));
+    }
+}
+
+fn draw_waves(c: &Canvas<'_>, w: f32, h: f32, t: f32, col: &Colors) {
+    c.fill_rect(0.0, 0.0, w, h, col.bg);
+    c.fill_radial_glow(w * 0.5, h * 0.05, w * 0.8, h * 0.6, col.deep, col.deep.with_alpha(0.0));
+    let k1 = col.c[1];
+    c.fill_radial_glow(
+        w * (0.5 + 0.3 * (t * 0.02).sin()),
+        h * 0.25,
+        w * 0.45,
+        h * 0.35,
+        k1.with_alpha(0.22),
+        k1.with_alpha(0.0),
+    );
+    const N: usize = 48;
+    for i in 0..4 {
+        let fi = i as f32;
+        let base = h * (0.50 + 0.12 * fi);
+        let amp = h * (0.045 + 0.015 * fi);
+        let mut pts = Vec::with_capacity(N + 3);
+        for j in 0..=N {
+            let u = j as f32 / N as f32;
+            let x = w * u;
+            let y = base
+                + amp
+                    * (0.7 * (u * 6.283 * (1.1 + 0.3 * fi) + t * (0.10 + 0.04 * fi) + fi * 1.3).sin()
+                        + 0.3 * (u * 6.283 * 2.3 - t * 0.08 * (1.0 + fi)).sin());
+            pts.push((x, y));
+        }
+        pts.push((w, h));
+        pts.push((0.0, h));
+        let alpha = if col.light { 0.20 + 0.10 * fi } else { 0.26 + 0.12 * fi };
+        c.fill_polygon(&pts, col.c[i % 3].with_alpha(alpha));
+    }
+}
+
+fn draw_nebula(c: &Canvas<'_>, w: f32, h: f32, t: f32, col: &Colors) {
+    let bg = if col.light { col.bg } else { Rgba::from_hex(0x03040A) };
+    c.fill_rect(0.0, 0.0, w, h, bg);
+    for i in 0..3 {
+        let fi = i as f32;
+        let k = col.c[i];
+        let cx = w * (0.3 + 0.4 * fi / 2.0 + 0.08 * (t * 0.009 + fi * 2.0).sin());
+        let cy = h * (0.45 + 0.2 * (t * 0.007 + fi * 1.4).cos());
+        c.fill_radial_glow(
+            cx,
+            cy,
+            w * 0.35,
+            h * 0.32,
+            k.with_alpha(if col.light { 0.22 } else { 0.20 }),
+            k.with_alpha(0.0),
+        );
+    }
+}
+
+fn draw_stars(c: &Canvas<'_>, w: f32, h: f32, t: f32, col: &Colors, stars: &[Star], scale: f32) {
+    for s in stars {
+        let x = (s.x + t * 0.0035 * s.z).rem_euclid(1.0) * w;
+        let y = s.y * h;
+        let tw = 0.5 + 0.5 * (t * s.tw + s.ph).sin();
+        let a = (0.30 + 0.70 * tw) * s.z;
+        let r = (0.55 + 1.35 * s.z) * scale;
+        let color = if col.light {
+            col.c[(s.ph as usize) % 3].with_alpha(a * 0.8)
+        } else {
+            Rgba {
+                r: 0.92,
+                g: 0.95,
+                b: 1.0,
+                a,
+            }
+        };
+        c.fill_circle(x, y, r, color);
+    }
+}
+
+fn draw_bokeh(c: &Canvas<'_>, w: f32, h: f32, t: f32, col: &Colors, motes: &[Mote]) {
+    c.fill_rect(0.0, 0.0, w, h, col.bg);
+    c.fill_radial_glow(w * 0.5, h * 1.0, w * 0.9, h * 0.8, col.deep, col.deep.with_alpha(0.0));
+    for m in motes {
+        let y = 1.15 - (m.y + t * m.speed).rem_euclid(1.3);
+        let x = m.x + 0.03 * (t * 0.15 + m.ph).sin();
+        let r = w * m.size;
+        let k = col.c[m.color];
+        let a = if col.light { 0.30 } else { 0.38 };
+        c.fill_radial_glow(x * w, y * h, r, r, k.with_alpha(a), k.with_alpha(0.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hsl_round_trip_and_grid_cover() {
+        let (h, s, l) = rgb_to_hsl(0.231, 0.510, 0.965); // #3B82F6
+        let c = hsl(h, s, l);
+        assert!((c.r - 0.231).abs() < 0.01 && (c.g - 0.510).abs() < 0.01 && (c.b - 0.965).abs() < 0.01);
+        let m = MonitorRect {
+            left: 0,
+            top: 0,
+            right: 1600,
+            bottom: 1000,
+            ..dpi::primary_monitor()
+        };
+        let full = RECT { left: 0, top: 0, right: 1600, bottom: 960 };
+        let half = RECT { left: 0, top: 0, right: 800, bottom: 1000 };
+        assert!(!monitor_covered(&m, &[half]));
+        assert!(monitor_covered(&m, &[full]), "a maximized window leaves only the taskbar strip");
+        let other = RECT { left: 800, top: 0, right: 1600, bottom: 1000 };
+        assert!(monitor_covered(&m, &[half, other]), "two snapped halves cover it");
+    }
+}

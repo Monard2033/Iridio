@@ -23,6 +23,7 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/app_icon.rc");
     println!("cargo:rerun-if-changed=assets/app_icon_uiaccess.rc");
     println!("cargo:rerun-if-changed=assets/Win11Notch.uiaccess.manifest");
+    println!("cargo:rerun-if-changed=assets/Win11Notch.manifest");
     println!("cargo:rerun-if-env-changed=WIN11NOTCH_UIACCESS");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

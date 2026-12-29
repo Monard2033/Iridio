@@ -219,6 +219,54 @@ impl SurfacePalette {
                 0xFAF5FF, 0.93, 0xFFFFFF, 0.82, 0xF3E8FF, 0xC026D3, 0x2E1065, 0x4C1D95,
                 0x6D28D9, 0x0EA5E9, 0x38BDF8,
             ),
+            SurfaceStyle::Ember => tinted(
+                0xFFF5EE, 0.95, 0xFFFFFF, 0.84, 0xFFE6D5, 0xE4571B, 0x2B1408, 0x6B3416,
+                0x8F5A3C, 0x2B1408, 0xFB923C,
+            ),
+            SurfaceStyle::Glacier => tinted(
+                0xEFF8FC, 0.95, 0xFFFFFF, 0.84, 0xDCEFF8, 0x0284C7, 0x062638, 0x1E4A61,
+                0x4F7487, 0x062638, 0x7DD3FC,
+            ),
+            SurfaceStyle::VelvetNight => tinted(
+                0xF6F1FE, 0.95, 0xFFFFFF, 0.84, 0xEADFFC, 0x7E22CE, 0x22093F, 0x4B2A7A,
+                0x7458A0, 0x22093F, 0xC084FC,
+            ),
+            SurfaceStyle::CityLights => tinted(
+                0xF2F3FF, 0.95, 0xFFFFFF, 0.84, 0xE2E5FF, 0x4F46E5, 0x0F1240, 0x343A7A,
+                0x6068A0, 0x0F1240, 0x8B9CFF,
+            ),
+            SurfaceStyle::DeepPine => tinted(
+                0xF2F7F0, 0.95, 0xFFFFFF, 0.84, 0xE2EDDD, 0x9A6B00, 0x0D2A1B, 0x2F4F3A,
+                0x5E7A66, 0x0D2A1B, 0xE5B93C,
+            ),
+            SurfaceStyle::Mulberry => tinted(
+                0xFDF1F7, 0.95, 0xFFFFFF, 0.84, 0xFADDEB, 0xB5176E, 0x3A0726, 0x6E1D4A,
+                0x995173, 0x3A0726, 0xF06AB2,
+            ),
+            SurfaceStyle::AgedVellum => tinted(
+                0xF4ECDB, 0.96, 0xFFFFFF, 0.8, 0xEADFC6, 0x8A4B12, 0x2E2212, 0x5A4528,
+                0x85704F, 0x2E2212, 0xD9B26F,
+            ),
+            SurfaceStyle::NeonGrid => tinted(
+                0xFBF3FF, 0.95, 0xFFFFFF, 0.84, 0xF2E1FC, 0xB21FCB, 0x2A0938, 0x55246B,
+                0x82579A, 0x2A0938, 0x22D3EE,
+            ),
+            SurfaceStyle::DeepTide => tinted(
+                0xEEF9F7, 0.95, 0xFFFFFF, 0.84, 0xD9F1ED, 0x0F766E, 0x052A27, 0x1F4C47,
+                0x4F7A75, 0x052A27, 0x2DD4BF,
+            ),
+            SurfaceStyle::SnowyDrift => tinted(
+                0xF8FAFD, 0.94, 0xFFFFFF, 0.86, 0xEAF0F8, 0x4C7BD9, 0x101828, 0x34415A,
+                0x66748C, 0x101828, 0xBFD7FF,
+            ),
+            SurfaceStyle::Obsidian => tinted(
+                0xF4F4F5, 0.97, 0xFFFFFF, 0.92, 0xE4E4E7, 0x18181B, 0x09090B, 0x3F3F46,
+                0x71717A, 0x09090B, 0xA1A1AA,
+            ),
+            SurfaceStyle::TrueGlass => tinted(
+                0xFFFFFF, 0.55, 0xFFFFFF, 0.55, 0xFFFFFF, 0x2563EB, 0x0B1220, 0x2B3647,
+                0x5B6577, 0x0B1220, 0x93C5FD,
+            ),
         }
     }
 
@@ -414,6 +462,18 @@ impl SurfacePalette {
                 danger: Rgba::from_hex(0xDC2626),
                 is_light: true,
             },
+            SurfaceStyle::Ember => theme_dark(0x1A1311, 0.92, 0x2A1D18, 0.86, 0xFB7A3C, 0xFFF4EC, 0xF1C9B0, 0xB08A74, 0xFB923C),
+            SurfaceStyle::Glacier => theme_dark(0x0D1A22, 0.9, 0x16303D, 0.84, 0x7DD3FC, 0xF0FAFF, 0xBFE3F2, 0x7FA8BC, 0x7DD3FC),
+            SurfaceStyle::VelvetNight => theme_dark(0x140E22, 0.92, 0x231838, 0.86, 0xC084FC, 0xF7F1FF, 0xD8C7F5, 0x9A86BD, 0xC084FC),
+            SurfaceStyle::CityLights => theme_dark(0x0D0F22, 0.92, 0x1A1D3A, 0.86, 0x8B9CFF, 0xF2F4FF, 0xC5CCF5, 0x8790C0, 0x8B9CFF),
+            SurfaceStyle::DeepPine => theme_dark(0x0B1A13, 0.92, 0x142A20, 0.86, 0xE5B93C, 0xF2F7EE, 0xC7D9C4, 0x86A28A, 0xE5B93C),
+            SurfaceStyle::Mulberry => theme_dark(0x1D0D18, 0.92, 0x30172A, 0.86, 0xF06AB2, 0xFFF0F8, 0xF0C2DA, 0xB2839C, 0xF06AB2),
+            SurfaceStyle::AgedVellum => theme_dark(0x1C1812, 0.94, 0x2C261C, 0.88, 0xD9B26F, 0xF8F0E1, 0xDCCDB0, 0xA3937A, 0xD9B26F),
+            SurfaceStyle::NeonGrid => theme_dark(0x0A0914, 0.94, 0x17142A, 0.88, 0xE36BF2, 0xFBF1FF, 0xD9C2EE, 0x9682B0, 0x22D3EE),
+            SurfaceStyle::DeepTide => theme_dark(0x06171F, 0.92, 0x0F2A33, 0.86, 0x2DD4BF, 0xEEFBF9, 0xBFE6E0, 0x78A7A1, 0x2DD4BF),
+            SurfaceStyle::SnowyDrift => theme_dark(0x121820, 0.9, 0x1E2732, 0.84, 0xBFD7FF, 0xF8FBFF, 0xD3DEEC, 0x93A3B8, 0xBFD7FF),
+            SurfaceStyle::Obsidian => theme_dark(0x070709, 0.97, 0x131316, 0.94, 0xE7E7EA, 0xFAFAFA, 0xBDBDC4, 0x7C7C85, 0xA1A1AA),
+            SurfaceStyle::TrueGlass => theme_dark(0x0B0E14, 0.52, 0x1A2030, 0.45, 0xA5C8FF, 0xFFFFFF, 0xE2E8F0, 0xA9B4C6, 0x93C5FD),
             SurfaceStyle::Frost => Self {
                 bg: Rgba::from_hex_alpha(0xF8FAFC, 0.80),
                 card: Rgba::from_hex_alpha(0xFFFFFF, 0.62),
@@ -451,6 +511,46 @@ impl SurfacePalette {
         }
 
         p
+    }
+}
+
+/// Dark variant of a theme from its few key colours.
+#[allow(clippy::too_many_arguments)]
+fn theme_dark(
+    bg: u32,
+    bg_a: f32,
+    card: u32,
+    card_a: f32,
+    accent: u32,
+    text: u32,
+    text2: u32,
+    muted: u32,
+    glow: u32,
+) -> SurfacePalette {
+    let c = Rgba::from_hex(card);
+    let hover = Rgba {
+        r: c.r + (1.0 - c.r) * 0.07,
+        g: c.g + (1.0 - c.g) * 0.07,
+        b: c.b + (1.0 - c.b) * 0.07,
+        a: (card_a + 0.08).min(1.0),
+    };
+    SurfacePalette {
+        bg: Rgba::from_hex_alpha(bg, bg_a),
+        card: Rgba::from_hex_alpha(card, card_a),
+        card_hover: hover,
+        border: Rgba::from_hex_alpha(text, 0.13),
+        accent: Rgba::from_hex(accent),
+        accent_soft: Rgba::from_hex_alpha(accent, 0.20),
+        text_primary: Rgba::from_hex_alpha(text, 0.96),
+        text_secondary: Rgba::from_hex_alpha(text2, 0.86),
+        text_muted: Rgba::from_hex_alpha(muted, 0.72),
+        glow: Rgba::from_hex_alpha(glow, 0.24),
+        pill_bg: Rgba::from_hex_alpha(accent, 0.26),
+        pill_fg: Rgba::from_hex(0xFFFFFF),
+        success: Rgba::from_hex(0x4ADE80),
+        warning: Rgba::from_hex(0xFBBF24),
+        danger: Rgba::from_hex(0xFB7185),
+        is_light: false,
     }
 }
 

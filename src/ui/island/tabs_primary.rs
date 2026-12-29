@@ -601,6 +601,110 @@ pub(super) fn render_tab_music(
         hits,
         HitAction::ToggleMusicBackground,
     );
+
+    if let Some(outs) = view.output_picker {
+        draw_output_picker(canvas, x, y, w, h, orr, outs, scale, palette, font, hover_pos, hits);
+    }
+}
+
+/// Sound-output list drawn inside the Music tab, opening upwards from the
+/// output button, on the tab's own background (a select, not a popup menu).
+#[allow(clippy::too_many_arguments)]
+fn draw_output_picker(
+    canvas: &Canvas<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    btn: crate::ui::layout::LayoutRect,
+    outs: &[crate::services::audio_output::OutputDevice],
+    scale: f32,
+    palette: &SurfacePalette,
+    font: &str,
+    hover_pos: Option<(f32, f32)>,
+    hits: &mut Option<&mut Vec<HitRegion>>,
+) {
+    let s = scale;
+    // A click anywhere else in the tab closes the list (rows are pushed later, so they win).
+    push_hit(hits, x, y, w, h, HitAction::CloseOutputPicker);
+    let _ = h;
+
+    // Like a compact Apple picker: the other outputs, each the size of the
+    // button, stacked right above it; picking one takes the button's place.
+    let others: Vec<(usize, &crate::services::audio_output::OutputDevice)> =
+        outs.iter().enumerate().filter(|(_, o)| !o.is_default).collect();
+    let row_h = btn.h;
+    let gap = 1.0 * s;
+    let max_rows = (((btn.y - y - 6.0 * s) / (row_h + gap)).floor() as usize).max(1);
+    let n = others.len().clamp(1, max_rows);
+    // One shell: the other outputs on top, the current one (the button) at the bottom.
+    let shell_h = n as f32 * (row_h + gap) + row_h;
+    let px = btn.x;
+    let pw = btn.w;
+    let py = (btn.y + btn.h - shell_h).max(y);
+    let r = (row_h * 0.36).clamp(6.0 * s, 10.0 * s);
+    canvas.fill_rounded_rect(px, py, pw, shell_h, r, r, palette.bg.with_alpha(1.0));
+    canvas.fill_rounded_rect(px, py, pw, shell_h, r, r, palette.ink(0.07));
+    canvas.stroke_rounded_rect(px, py, pw, shell_h, r, r, (1.0 * s).max(1.0), palette.ink(0.18));
+
+    let output_icon = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        if ["headphone", "headset", "buds", "airpods", "earbud", "hands-free"]
+            .iter()
+            .any(|kw| lower.contains(kw))
+        {
+            IconId::Headphones
+        } else {
+            IconId::VolumeHigh
+        }
+    };
+    let icon_sz = (row_h * 0.58).clamp(12.5 * s, 14.5 * s);
+    let draw_row = |ry: f32, name: &str, fg: Rgba, bold: bool| {
+        icons::draw_icon(canvas, output_icon(name), px + 13.0 * s, ry + row_h * 0.5, icon_sz, fg, 1.15 * s);
+        canvas.draw_text(
+            &crate::services::audio_output::short_output_label(name),
+            px + 22.0 * s,
+            ry,
+            (pw - 26.0 * s).max(4.0),
+            row_h,
+            font,
+            10.0 * s,
+            bold,
+            fg,
+            TextAlign::Left,
+        );
+    };
+
+    if others.is_empty() {
+        canvas.draw_text(
+            "No other outputs",
+            px + 10.0 * s,
+            py,
+            pw - 20.0 * s,
+            row_h,
+            font,
+            10.0 * s,
+            false,
+            palette.text_muted,
+            TextAlign::Left,
+        );
+    }
+    for (k, (i, o)) in others.iter().take(n).enumerate() {
+        let ry = py + k as f32 * (row_h + gap);
+        let hi = 2.0 * s;
+        if is_hovered(hover_pos, px, ry, pw, row_h) {
+            canvas.fill_rounded_rect(px + hi, ry + hi, pw - hi * 2.0, row_h - hi * 2.0, r - hi, r - hi, palette.ink(0.10));
+        }
+        draw_row(ry, &o.name, palette.text_primary, false);
+        push_hit(hits, px, ry, pw, row_h, HitAction::PickOutput(*i));
+    }
+    // Hairline between the choices and the current output
+    let sep_y = btn.y - gap * 0.5;
+    canvas.draw_line(px + 8.0 * s, sep_y, px + pw - 8.0 * s, sep_y, (1.0 * s).max(1.0), palette.ink(0.12));
+    if let Some(cur) = outs.iter().find(|o| o.is_default) {
+        draw_row(btn.y, &cur.name, palette.text_secondary, false);
+    }
+    push_hit(hits, px, btn.y, pw, btn.h, HitAction::ShowOutputMenu);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5764,6 +5868,7 @@ mod tests {
                 agents_offset: 0,
                 mixer_offset: 0,
                 bt_offset: 0,
+                output_picker: None,
                 downloads_offset: 0,
                 vpn_offset: 0,
                 pulse_phase: 0.5,
@@ -5844,6 +5949,7 @@ mod tests {
                 agents_offset: 0,
                 mixer_offset: 0,
                 bt_offset: 0,
+                output_picker: None,
                 downloads_offset: 0,
                 vpn_offset: 0,
                 pulse_phase: 0.5,

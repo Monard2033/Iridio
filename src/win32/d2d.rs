@@ -672,6 +672,104 @@ impl HwndD2dSurface {
     }
 }
 
+impl HwndD2dSurface {
+    /// An offscreen layer of `width` x `height` pixels that is drawn with a
+    /// Canvas and then stretched onto this surface (cheap soft backgrounds).
+    pub fn create_layer(&self, width: u32, height: u32) -> windows::core::Result<ScaledLayer> {
+        let width = width.max(1);
+        let height = height.max(1);
+        let size_f = windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_F {
+            width: width as f32,
+            height: height as f32,
+        };
+        let size_u = D2D_SIZE_U { width, height };
+        let rt = unsafe {
+            self.target.CreateCompatibleRenderTarget(
+                Some(&size_f),
+                Some(&size_u),
+                None,
+                windows::Win32::Graphics::Direct2D::D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE,
+            )?
+        };
+        unsafe {
+            rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+        let brush = unsafe { create_solid_brush(&rt, Rgba::WHITE).ok() };
+        Ok(ScaledLayer {
+            rt,
+            brush,
+            radial_cache: RefCell::new(HashMap::new()),
+            width,
+            height,
+        })
+    }
+}
+
+/// Offscreen bitmap target made by [`HwndD2dSurface::create_layer`].
+pub struct ScaledLayer {
+    rt: windows::Win32::Graphics::Direct2D::ID2D1BitmapRenderTarget,
+    brush: Option<ID2D1SolidColorBrush>,
+    radial_cache: RefCell<HashMap<u64, ID2D1RadialGradientBrush>>,
+    width: u32,
+    height: u32,
+}
+
+impl ScaledLayer {
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn draw<F>(&self, engine: &D2dEngine, f: F) -> windows::core::Result<()>
+    where
+        F: FnOnce(&Canvas<'_>),
+    {
+        unsafe {
+            self.rt.BeginDraw();
+        }
+        {
+            let canvas = Canvas::with_caches(
+                &self.rt,
+                &engine.factory,
+                &engine.dwrite,
+                self.brush.as_ref(),
+                engine.round_stroke.as_ref(),
+                None,
+                None,
+                None,
+                Some(&self.radial_cache),
+                None,
+            );
+            f(&canvas);
+        }
+        unsafe { self.rt.EndDraw(None, None) }
+    }
+
+    /// Stretch the layer onto `canvas` at the given rectangle (linear filtering).
+    pub fn blit(&self, canvas: &Canvas<'_>, x: f32, y: f32, w: f32, h: f32) {
+        unsafe {
+            if let Ok(bmp) = self.rt.GetBitmap() {
+                let dst = D2D_RECT_F {
+                    left: x,
+                    top: y,
+                    right: x + w,
+                    bottom: y + h,
+                };
+                canvas.render_target().DrawBitmap(
+                    &bmp,
+                    Some(&dst),
+                    1.0,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+            }
+        }
+    }
+}
+
 fn create_hwnd_rt(
     factory: &ID2D1Factory,
     hwnd: HWND,
