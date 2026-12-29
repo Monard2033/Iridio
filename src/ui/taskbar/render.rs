@@ -2437,7 +2437,7 @@ pub(super) struct TrayExtras {
 }
 
 fn lang_font_size(m: &HorizDockMetrics) -> f32 {
-    ((m.btn_sz + 7.0) * TRAY_ICON_FRACTION * 0.70).clamp(10.0, 17.0)
+    ((m.btn_sz + 7.0) * TRAY_ICON_FRACTION * TRAY_TEXT_SCALE).clamp(10.0, 19.0)
 }
 
 fn lang_width(c: &Canvas<'_>, font: &str, m: &HorizDockMetrics, lang: &InputLang) -> f32 {
@@ -2448,7 +2448,7 @@ fn lang_width(c: &Canvas<'_>, font: &str, m: &HorizDockMetrics, lang: &InputLang
 fn battery_width(c: &Canvas<'_>, font: &str, m: &HorizDockMetrics) -> f32 {
     let (tw, _) = c.measure_text("100%", font, lang_font_size(m), false, 200.0, m.btn_sz);
     let icon = (m.btn_sz + 7.0) * TRAY_ICON_FRACTION;
-    icon * 1.12 + tw + 18.0
+    icon * 1.28 + tw + 18.0
 }
 
 fn extras_width(c: &Canvas<'_>, font: &str, m: &HorizDockMetrics, extras: &TrayExtras) -> f32 {
@@ -2474,7 +2474,7 @@ fn draw_lang_button(
     if hovered {
         c.fill_rounded_rect(rect.x, rect.y, rect.w, rect.h, r, r, p.ink(0.10));
     }
-    let size = (tray_icon_px(rect) * 0.70).clamp(10.0, 17.0);
+    let size = (tray_icon_px(rect) * TRAY_TEXT_SCALE).clamp(10.0, 19.0);
     c.draw_text(
         &lang.code,
         rect.x,
@@ -2516,8 +2516,9 @@ fn draw_battery_button(
         p.text_primary
     };
     let icon = tray_icon_px(rect);
-    let body_w = icon * 1.05;
-    let body_h = icon * 0.56;
+    // Body 14 → 16 px tall at a 48 px bar, so it reads as large as the glyphs.
+    let body_w = icon * 1.20;
+    let body_h = icon * 0.64;
     let bx = rect.x + 7.0;
     let by = rect.y + (rect.h - body_h) * 0.5;
     let stroke = (rect.h * 0.045).clamp(1.0, 1.6);
@@ -2525,7 +2526,7 @@ fn draw_battery_button(
     c.fill_rounded_rect(
         bx + body_w + 0.5,
         by + body_h * 0.3,
-        2.0,
+        2.4,
         body_h * 0.4,
         1.0,
         1.0,
@@ -2578,7 +2579,7 @@ fn draw_battery_button(
         );
     }
     let text_x = bx + body_w + 5.0;
-    let size = (icon * 0.70).clamp(10.0, 17.0);
+    let size = (icon * TRAY_TEXT_SCALE).clamp(10.0, 19.0);
     c.draw_text(
         &format!("{:.0}%", pct.clamp(0.0, 100.0)),
         text_x,
@@ -2599,8 +2600,11 @@ fn draw_battery_button(
 
 /// Icons differ in how much of their box they fill; these bring each one to
 /// the same visible height, measured on screen.
-const GLYPH_VOLUME_SCALE: f32 = 1.30;
-const GLYPH_WIFI_SCALE: f32 = 1.12;
+// Measured at a 48 px bar: apps grid 19 px, volume 22 → 19, Wi-Fi 16 → 18.
+const GLYPH_VOLUME_SCALE: f32 = 1.12;
+const GLYPH_WIFI_SCALE: f32 = 1.26;
+/// Tray text (input language, battery %) relative to the icon size.
+const TRAY_TEXT_SCALE: f32 = 0.80;
 const LINE_ICON_SCALE: f32 = 1.30;
 const APPS_ICON_SCALE: f32 = 1.55;
 
