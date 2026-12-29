@@ -39,6 +39,7 @@ use crate::state::AppState;
 use crate::theme::{Rgba, SurfacePalette};
 use crate::win32::d2d::{Canvas, D2dEngine, HwndD2dSurface, ScaledLayer};
 use crate::win32::dpi::{self, MonitorRect};
+use crate::win32::gpu_scene::{GpuRenderer, GpuScene, Params};
 
 /// The soft scene layer is drawn at 1/LAYER_DIV of the monitor size.
 const LAYER_DIV: u32 = 4;
@@ -108,6 +109,9 @@ fn run(state: AppState) {
     let mut last_frame = Instant::now();
     let mut next_check = Instant::now();
     let mut paused_all = true;
+    // Shader scenes: created on first use; `gpu_failed` stops retrying on a PC without a usable GPU.
+    let mut gpu: Option<GpuRenderer> = None;
+    let mut gpu_failed = false;
 
     loop {
         pump_messages();
@@ -184,7 +188,15 @@ fn run(state: AppState) {
             last_frame = now;
             for s in &mut screens {
                 if (animate && !s.covered) || !s.drawn {
-                    render(&engine, s, c.scene, &colors, anim_t as f32, &stars, &motes);
+                    if c.scene.is_gpu() && gpu.is_none() && !gpu_failed {
+                        gpu = GpuRenderer::new();
+                        gpu_failed = gpu.is_none();
+                    }
+                    let ok = render(&engine, s, c.scene, &colors, anim_t as f32, &stars, &motes, gpu.as_mut());
+                    if !ok && c.scene.is_gpu() {
+                        // Device lost (driver reset): make a new one next frame.
+                        gpu = None;
+                    }
                 }
             }
         }
@@ -502,6 +514,35 @@ struct Colors {
 }
 
 impl Colors {
+    /// Darkest tone, base, two accents and a highlight for the shaders.
+    fn shader_colors(&self) -> [[f32; 4]; 5] {
+        let v = |c: Rgba| [c.r, c.g, c.b, 1.0];
+        let mix = |a: Rgba, b: Rgba, k: f32| Rgba {
+            r: a.r + (b.r - a.r) * k,
+            g: a.g + (b.g - a.g) * k,
+            b: a.b + (b.b - a.b) * k,
+            a: 1.0,
+        };
+        let white = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+        if self.light {
+            [
+                v(mix(self.deep, self.c[0], 0.35)),
+                v(self.deep),
+                v(mix(self.c[0], white, 0.25)),
+                v(mix(self.c[1], white, 0.35)),
+                v(white),
+            ]
+        } else {
+            [
+                v(mix(self.bg, self.deep, 0.6)),
+                v(mix(self.deep, self.c[0], 0.45)),
+                v(self.c[0]),
+                v(self.c[1]),
+                v(mix(self.c[0], white, 0.65)),
+            ]
+        }
+    }
+
     fn from_accent(accent: (u32, u32, u32), light: bool) -> Self {
         let (h, s0, _) = rgb_to_hsl(
             accent.0 as f32 / 255.0,
@@ -629,6 +670,7 @@ fn make_motes(n: usize) -> Vec<Mote> {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render(
     engine: &D2dEngine,
     s: &mut Screen,
@@ -637,7 +679,9 @@ fn render(
     t: f32,
     stars: &[Star],
     motes: &[Mote],
-) {
+    gpu: Option<&mut GpuRenderer>,
+) -> bool {
+    let mut gpu_ok = true;
     let (w, h) = (s.surface.width() as f32, s.surface.height() as f32);
     if s.layer.is_none() {
         s.layer = s
@@ -647,12 +691,38 @@ fn render(
     }
     if let Some(layer) = &s.layer {
         let (lw, lh) = (layer.width() as f32, layer.height() as f32);
-        let _ = layer.draw(engine, |c| match scene {
-            LiveScene::Aurora => draw_aurora(c, lw, lh, t, col),
-            LiveScene::Waves => draw_waves(c, lw, lh, t, col),
-            LiveScene::Starfield => draw_nebula(c, lw, lh, t, col),
-            LiveScene::Bokeh => draw_bokeh(c, lw, lh, t, col, motes),
-        });
+        let shader = match scene {
+            LiveScene::Silk => Some(GpuScene::Silk),
+            LiveScene::Smoke => Some(GpuScene::Smoke),
+            LiveScene::Pour => Some(GpuScene::Pour),
+            _ => None,
+        };
+        let mut drawn_on_gpu = false;
+        if let (Some(kind), Some(r)) = (shader, gpu) {
+            let p = Params {
+                time: t,
+                width: lw,
+                height: lh,
+                scene: kind as u32 as f32,
+                colors: col.shader_colors(),
+                light: if col.light { 1.0 } else { 0.0 },
+                _pad: [0.0; 3],
+            };
+            let mut uploaded = false;
+            gpu_ok = r.render(layer.width(), layer.height(), &p, |rows, pitch| {
+                uploaded = layer.upload(rows, pitch);
+            });
+            drawn_on_gpu = gpu_ok && uploaded;
+        }
+        if !drawn_on_gpu {
+            // D2D scenes, and the fallback for shader scenes without a GPU
+            let _ = layer.draw(engine, |c| match scene {
+                LiveScene::Waves => draw_waves(c, lw, lh, t, col),
+                LiveScene::Starfield => draw_nebula(c, lw, lh, t, col),
+                LiveScene::Bokeh => draw_bokeh(c, lw, lh, t, col, motes),
+                _ => draw_aurora(c, lw, lh, t, col),
+            });
+        }
     }
     s.surface.begin_draw();
     {
@@ -673,6 +743,7 @@ fn render(
         }
         Err(_) => {}
     }
+    gpu_ok
 }
 
 fn draw_aurora(c: &Canvas<'_>, w: f32, h: f32, t: f32, col: &Colors) {

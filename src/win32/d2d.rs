@@ -748,6 +748,16 @@ impl ScaledLayer {
         unsafe { self.rt.EndDraw(None, None) }
     }
 
+    /// Replace the layer's pixels with BGRA rows (`pitch` bytes apart).
+    pub fn upload(&self, bgra: &[u8], pitch: u32) -> bool {
+        unsafe {
+            match self.rt.GetBitmap() {
+                Ok(bmp) => bmp.CopyFromMemory(None, bgra.as_ptr() as *const c_void, pitch).is_ok(),
+                Err(_) => false,
+            }
+        }
+    }
+
     /// Stretch the layer onto `canvas` at the given rectangle (linear filtering).
     pub fn blit(&self, canvas: &Canvas<'_>, x: f32, y: f32, w: f32, h: f32) {
         unsafe {

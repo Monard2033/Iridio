@@ -187,10 +187,17 @@ pub enum LiveScene {
     Waves,
     Starfield,
     Bokeh,
+    // Drawn by a pixel shader on the GPU
+    Silk,
+    Smoke,
+    Pour,
 }
 
 impl LiveScene {
     pub const ALL: &'static [LiveScene] = &[
+        LiveScene::Silk,
+        LiveScene::Smoke,
+        LiveScene::Pour,
         LiveScene::Aurora,
         LiveScene::Waves,
         LiveScene::Starfield,
@@ -203,7 +210,15 @@ impl LiveScene {
             LiveScene::Waves => "Waves",
             LiveScene::Starfield => "Starfield",
             LiveScene::Bokeh => "Bokeh",
+            LiveScene::Silk => "Silk",
+            LiveScene::Smoke => "Smoke",
+            LiveScene::Pour => "Pour",
         }
+    }
+
+    /// Scenes drawn by a pixel shader (need a hardware GPU).
+    pub fn is_gpu(self) -> bool {
+        matches!(self, LiveScene::Silk | LiveScene::Smoke | LiveScene::Pour)
     }
 }
 
@@ -379,29 +394,29 @@ impl SurfaceStyle {
     /// The live wallpaper scene that suits this theme.
     pub fn suggested_scene(self) -> LiveScene {
         match self {
-            SurfaceStyle::Ember => LiveScene::Bokeh,
-            SurfaceStyle::Glacier => LiveScene::Aurora,
-            SurfaceStyle::VelvetNight => LiveScene::Starfield,
+            SurfaceStyle::Ember => LiveScene::Pour,
+            SurfaceStyle::Glacier => LiveScene::Smoke,
+            SurfaceStyle::VelvetNight => LiveScene::Silk,
             SurfaceStyle::CityLights => LiveScene::Bokeh,
-            SurfaceStyle::DeepPine => LiveScene::Aurora,
-            SurfaceStyle::Mulberry => LiveScene::Waves,
-            SurfaceStyle::AgedVellum => LiveScene::Waves,
+            SurfaceStyle::DeepPine => LiveScene::Smoke,
+            SurfaceStyle::Mulberry => LiveScene::Silk,
+            SurfaceStyle::AgedVellum => LiveScene::Pour,
             SurfaceStyle::NeonGrid => LiveScene::Waves,
-            SurfaceStyle::DeepTide => LiveScene::Waves,
-            SurfaceStyle::Graphite => LiveScene::Starfield,
-            SurfaceStyle::SnowyDrift => LiveScene::Bokeh,
-            SurfaceStyle::Obsidian => LiveScene::Starfield,
-            SurfaceStyle::TrueGlass => LiveScene::Aurora,
+            SurfaceStyle::DeepTide => LiveScene::Smoke,
+            SurfaceStyle::Graphite => LiveScene::Silk,
+            SurfaceStyle::SnowyDrift => LiveScene::Smoke,
+            SurfaceStyle::Obsidian => LiveScene::Smoke,
+            SurfaceStyle::TrueGlass => LiveScene::Pour,
             SurfaceStyle::Glass => LiveScene::Aurora,
             SurfaceStyle::Acrylic => LiveScene::Aurora,
             SurfaceStyle::PureBlack => LiveScene::Starfield,
             SurfaceStyle::PureWhite => LiveScene::Starfield,
             SurfaceStyle::Frost => LiveScene::Aurora,
             SurfaceStyle::Rose => LiveScene::Bokeh,
-            SurfaceStyle::Lavender => LiveScene::Aurora,
+            SurfaceStyle::Lavender => LiveScene::Silk,
             SurfaceStyle::Peach => LiveScene::Waves,
-            SurfaceStyle::Sakura => LiveScene::Bokeh,
-            SurfaceStyle::Candy => LiveScene::Waves,
+            SurfaceStyle::Sakura => LiveScene::Silk,
+            SurfaceStyle::Candy => LiveScene::Pour,
         }
     }
 

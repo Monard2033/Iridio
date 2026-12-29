@@ -1,5 +1,6 @@
 pub mod d2d;
 pub mod dpi;
+pub mod gpu_scene;
 pub mod hotkeys;
 pub mod jumplist;
 pub mod taskbar_ctrl;
