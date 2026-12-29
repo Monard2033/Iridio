@@ -184,6 +184,12 @@ fn run(state: AppState) {
             });
             if cfg.map(|o| (o.accent, o.light, o.scene)) != Some((c.accent, c.light, c.scene)) {
                 colors = Colors::from_accent(c.accent, c.light);
+                // A window that had a flip-model swap chain can no longer show
+                // Direct2D frames: make fresh windows for the D2D scenes.
+                let leaving_d3d = shader_kind(c.scene).is_none() && screens.iter().any(|s| s.gsurf.is_some());
+                if leaving_d3d {
+                    teardown(&mut screens, host);
+                }
                 for s in &mut screens {
                     s.drawn = false;
                     // The layer size depends on the scene kind.
@@ -465,6 +471,7 @@ fn teardown(screens: &mut Vec<Screen>, host: Option<Host>) {
         return;
     }
     for s in screens.drain(..) {
+        drop(s.gsurf);
         drop(s.layer);
         drop(s.surface);
         unsafe {
