@@ -760,6 +760,11 @@ impl ScaledLayer {
 
     /// Stretch the layer onto `canvas` at the given rectangle (linear filtering).
     pub fn blit(&self, canvas: &Canvas<'_>, x: f32, y: f32, w: f32, h: f32) {
+        self.blit_alpha(canvas, x, y, w, h, 1.0);
+    }
+
+    /// [`Self::blit`] with an opacity.
+    pub fn blit_alpha(&self, canvas: &Canvas<'_>, x: f32, y: f32, w: f32, h: f32, opacity: f32) {
         unsafe {
             if let Ok(bmp) = self.rt.GetBitmap() {
                 let dst = D2D_RECT_F {
@@ -771,7 +776,7 @@ impl ScaledLayer {
                 canvas.render_target().DrawBitmap(
                     &bmp,
                     Some(&dst),
-                    1.0,
+                    opacity,
                     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                     None,
                 );

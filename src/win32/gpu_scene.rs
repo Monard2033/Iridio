@@ -23,7 +23,19 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
     D3D11_VIEWPORT,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11SamplerState, ID3D11ShaderResourceView, D3D11_BIND_SHADER_RESOURCE, D3D11_COMPARISON_NEVER,
+    D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_SAMPLER_DESC, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE_ADDRESS_CLAMP,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+};
+use windows::Win32::Graphics::Dxgi::{
+    IDXGIDevice, IDXGIFactory2, IDXGISwapChain1, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+    DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+};
 
 /// Which shader to run (matches `Params::scene`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +43,7 @@ pub enum GpuScene {
     Silk = 0,
     Smoke = 1,
     Pour = 2,
+    Nebula = 3,
 }
 
 /// Shader inputs; layout matches `cbuffer P` in [`SHADER`] (16-byte rows).
@@ -110,7 +123,9 @@ float3 smoke(float2 p, float t) {
     float f = fbm(p + 3.0 * r, 4);
     float3 col = lerp(c_dark.rgb, c_base.rgb, smoothstep(0.25, 0.75, f));
     col = lerp(col, c_a.rgb, smoothstep(0.55, 0.95, length(q) * f));
-    float rim = 1.0 - smoothstep(0.0, 0.035, abs(f - 0.62));
+    // At least ~1.5 pixels wide whatever the resolution, so the rim never stair-steps.
+    float rw = max(0.035, fwidth(f) * 1.5);
+    float rim = (1.0 - smoothstep(0.0, rw, abs(f - 0.62))) * (0.035 / rw);
     col += c_hi.rgb * rim * 0.55;
     return col;
 }
@@ -124,15 +139,53 @@ float3 pour(float2 p, float t) {
     float3 a = k == 0 ? c_dark.rgb : (k == 1 ? c_base.rgb : (k == 2 ? c_a.rgb : c_b.rgb));
     float3 b = k == 0 ? c_base.rgb : (k == 1 ? c_a.rgb : (k == 2 ? c_b.rgb : c_dark.rgb));
     float3 col = lerp(a, b, smoothstep(0.82, 1.0, band));
-    float lace = 1.0 - smoothstep(0.0, 0.03, abs(band - 0.9));
+    float lw = max(0.03, fwidth(f) * 1.5);
+    float lace = (1.0 - smoothstep(0.0, lw, abs(band - 0.9))) * (0.03 / lw);
     col = lerp(col, c_hi.rgb, lace * 0.75);
     return col;
+}
+
+// Nebula: warped glowing gas in two hues, bright filaments, a hot core and dark dust lanes.
+// Stars are drawn on top at full resolution by the wallpaper window.
+float3 nebula(float2 p, float t) {
+    p += float2(t * 0.006, -t * 0.004);
+    float2 q = float2(fbm(p * 0.9, 4), fbm(p * 0.9 + float2(5.2, 1.3), 4));
+    float2 r = float2(fbm(p * 0.9 + 3.0 * q + float2(1.7, 9.2) + t * 0.010, 4),
+                      fbm(p * 0.9 + 3.0 * q + float2(8.3, 2.8) - t * 0.008, 4));
+    float dens = fbm(p * 1.4 + 2.6 * r, 6);
+    // Where the cloud is: about half the sky stays dark for the stars.
+    float mask = smoothstep(0.36, 0.60, fbm(p * 0.30 + float2(3.1, -1.7) + q * 0.35, 4));
+    float warm = smoothstep(0.40, 0.56, fbm(p * 0.42 + r * 0.7 + 11.0, 3));
+    float haze = smoothstep(0.28, 0.62, dens) * mask;
+    float glow = pow(smoothstep(0.44, 0.76, dens), 1.5) * mask;
+    float3 col = c_dark.rgb;
+    col += c_a.rgb * haze * (1.0 - warm) * 0.85;
+    col += c_a.rgb * glow * (1.0 - warm) * 1.5;
+    col += c_b.rgb * haze * warm * 0.55;
+    col += c_b.rgb * glow * warm * 2.2;
+    // Wispy bright filaments along the gas edges.
+    float rid = 1.0 - abs(2.0 * fbm(p * 3.4 + r * 1.8, 4) - 1.0);
+    float3 gcol = lerp(c_a.rgb, c_b.rgb, warm);
+    col += lerp(gcol, c_hi.rgb, 0.3) * pow(rid, 8.0) * (haze * 0.6 + glow) * 0.9;
+    // A hot, nearly white core where the gas is densest.
+    float core = pow(saturate(glow * 1.15), 3.0);
+    col += lerp(gcol, c_hi.rgb, 0.75) * core * 1.6;
+    // Dark dust lanes cutting through the gas.
+    float dn = fbm(p * 2.0 + q * 2.4 + 7.3, 5);
+    float dust = smoothstep(0.54, 0.64, dn) * smoothstep(0.02, 0.30, haze + glow);
+    col *= 1.0 - 0.92 * dust;
+    // Faint galactic haze so the empty sky is not flat black.
+    col += lerp(c_a.rgb, c_b.rgb, 0.5) * 0.035 * smoothstep(0.3, 0.8, fbm(p * 0.6 + 21.0, 3));
+    return 1.0 - exp(-col * 1.6);
 }
 
 float4 ps(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy / height;
     float t = time;
-    float3 col = scene < 0.5 ? silk(uv * 2.4, t) : (scene < 1.5 ? smoke(uv * 2.2, t) : pour(uv * 1.6, t));
+    float3 col = scene < 0.5 ? silk(uv * 2.4, t)
+               : scene < 1.5 ? smoke(uv * 2.2, t)
+               : scene < 2.5 ? pour(uv * 1.6, t)
+               : nebula(uv * 1.5, t);
     // Soft vignette keeps the icons readable.
     float2 c = pos.xy / float2(width, height) - 0.5;
     float v = 1.0 - dot(c, c) * (light > 0.5 ? 0.35 : 0.9);
@@ -141,11 +194,77 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
 }
 "#;
 
+/// Full-screen pass for a displayed frame: blend the two key frames and add the stars.
+const COMPOSITE: &str = r#"
+Texture2D k0 : register(t0);
+Texture2D k1 : register(t1);
+Texture2D st : register(t2);
+SamplerState sm : register(s0);
+cbuffer C : register(b0) { float blend; float ctime; float stars_on; float width; float height; float3 pad; };
+
+float4 ps_comp(float4 pos : SV_Position) : SV_Target {
+    float2 uv = pos.xy / float2(width, height);
+    float3 col = lerp(k0.Sample(sm, uv).rgb, k1.Sample(sm, uv).rgb, blend);
+    if (stars_on > 0.5) {
+        float4 s = st.Load(int3(pos.xy, 0));
+        // Alpha holds each star's twinkle phase.
+        float tw = 0.78 + 0.22 * sin(ctime * (0.5 + 1.5 * frac(s.a * 7.13)) + s.a * 6.283);
+        col += s.rgb * tw;
+    }
+    return float4(saturate(col), 1.0);
+}
+"#;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CompParams {
+    blend: f32,
+    time: f32,
+    stars_on: f32,
+    width: f32,
+    height: f32,
+    _pad: [f32; 3],
+}
+
+struct KeyTex {
+    tex: ID3D11Texture2D,
+    rtv: ID3D11RenderTargetView,
+    srv: ID3D11ShaderResourceView,
+}
+
+/// One monitor's wallpaper drawn straight by Direct3D: a flip-model swap chain
+/// plus two low-resolution key frames that never leave the GPU.
+pub struct GpuSurface {
+    swap: IDXGISwapChain1,
+    back: Option<ID3D11RenderTargetView>,
+    w: u32,
+    h: u32,
+    key_w: u32,
+    key_h: u32,
+    keys: [KeyTex; 2],
+    stars: Option<ID3D11ShaderResourceView>,
+}
+
+impl GpuSurface {
+    pub fn key_size(&self) -> (u32, u32) {
+        (self.key_w, self.key_h)
+    }
+    pub fn size(&self) -> (u32, u32) {
+        (self.w, self.h)
+    }
+    pub fn has_stars(&self) -> bool {
+        self.stars.is_some()
+    }
+}
+
 pub struct GpuRenderer {
     device: ID3D11Device,
     ctx: ID3D11DeviceContext,
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
+    ps_comp: ID3D11PixelShader,
+    comp_cbuf: ID3D11Buffer,
+    sampler: ID3D11SamplerState,
     cbuf: ID3D11Buffer,
     /// One per display size (several monitors can differ).
     targets: Vec<Target>,
@@ -162,12 +281,16 @@ struct Target {
 }
 
 fn compile(entry: windows::core::PCSTR, target: windows::core::PCSTR) -> windows::core::Result<Vec<u8>> {
+    compile_src(SHADER, entry, target)
+}
+
+fn compile_src(src: &str, entry: windows::core::PCSTR, target: windows::core::PCSTR) -> windows::core::Result<Vec<u8>> {
     let mut code: Option<ID3DBlob> = None;
     let mut errors: Option<ID3DBlob> = None;
     unsafe {
         let r = D3DCompile(
-            SHADER.as_ptr() as *const c_void,
-            SHADER.len(),
+            src.as_ptr() as *const c_void,
+            src.len(),
             s!("live_wallpaper.hlsl"),
             None,
             None,
@@ -216,6 +339,28 @@ impl GpuRenderer {
             device.CreateVertexShader(&vs_code, None, Some(&mut vs)).ok()?;
             let mut ps = None;
             device.CreatePixelShader(&ps_code, None, Some(&mut ps)).ok()?;
+            let comp_code = compile_src(COMPOSITE, s!("ps_comp"), s!("ps_4_0")).ok()?;
+            let mut ps_comp = None;
+            device.CreatePixelShader(&comp_code, None, Some(&mut ps_comp)).ok()?;
+            let cdesc = D3D11_BUFFER_DESC {
+                ByteWidth: size_of::<CompParams>() as u32,
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                ..Default::default()
+            };
+            let mut comp_cbuf = None;
+            device.CreateBuffer(&cdesc, None, Some(&mut comp_cbuf)).ok()?;
+            let sdesc = D3D11_SAMPLER_DESC {
+                Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                ComparisonFunc: D3D11_COMPARISON_NEVER,
+                MaxLOD: f32::MAX,
+                ..Default::default()
+            };
+            let mut sampler = None;
+            device.CreateSamplerState(&sdesc, Some(&mut sampler)).ok()?;
             let desc = D3D11_BUFFER_DESC {
                 ByteWidth: size_of::<Params>() as u32,
                 Usage: D3D11_USAGE_DEFAULT,
@@ -229,6 +374,9 @@ impl GpuRenderer {
                 ctx,
                 vs: vs?,
                 ps: ps?,
+                ps_comp: ps_comp?,
+                comp_cbuf: comp_cbuf?,
+                sampler: sampler?,
                 cbuf: cbuf?,
                 targets: Vec::new(),
             })
@@ -278,8 +426,7 @@ impl GpuRenderer {
         self.targets.iter_mut().find(|t| (t.w, t.h) == (w, h))
     }
 
-    /// Render a frame of `w`×`h` and call `sink(rows, pitch)` with the most
-    /// recent finished frame (the one before this, or this one on the first call).
+    /// Render a frame of `w`×`h` and call `sink(rows, pitch)` with it.
     pub fn render(&mut self, w: u32, h: u32, p: &Params, sink: impl FnOnce(&[u8], u32)) -> bool {
         let ctx = self.ctx.clone();
         let (vs, ps, cbuf) = (self.vs.clone(), self.ps.clone(), self.cbuf.clone());
@@ -307,8 +454,9 @@ impl GpuRenderer {
             let cur = t.frame % 2;
             ctx.CopyResource(&t.staging[cur], &t.tex);
             t.filled[cur] = true;
-            // Read the previous frame (already finished); on the very first frame, this one.
-            let read = if t.filled[1 - cur] { 1 - cur } else { cur };
+            // Key frames are rare (a few per second), so wait for this one: the
+            // caller blends between exact key frames.
+            let read = cur;
             t.frame += 1;
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             if ctx
@@ -328,6 +476,183 @@ impl GpuRenderer {
     }
 }
 
+impl GpuRenderer {
+    fn key_tex(&self, w: u32, h: u32) -> Option<KeyTex> {
+        unsafe {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: w,
+                Height: h,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                ..Default::default()
+            };
+            let mut tex = None;
+            self.device.CreateTexture2D(&desc, None, Some(&mut tex)).ok()?;
+            let tex: ID3D11Texture2D = tex?;
+            let mut rtv = None;
+            self.device.CreateRenderTargetView(&tex, None, Some(&mut rtv)).ok()?;
+            let mut srv = None;
+            self.device.CreateShaderResourceView(&tex, None, Some(&mut srv)).ok()?;
+            Some(KeyTex { tex, rtv: rtv?, srv: srv? })
+        }
+    }
+
+    /// A swap chain on `hwnd` (`w`×`h` pixels) with key frames of `key_w`×`key_h`.
+    /// `None` if the window cannot take a flip-model swap chain.
+    pub fn create_surface(&self, hwnd: HWND, w: u32, h: u32, key_w: u32, key_h: u32) -> Option<GpuSurface> {
+        unsafe {
+            let dxgi: IDXGIDevice = self.device.cast().ok()?;
+            let adapter = dxgi.GetAdapter().ok()?;
+            let factory: IDXGIFactory2 = adapter.GetParent().ok()?;
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: w,
+                Height: h,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                Scaling: DXGI_SCALING_NONE,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                ..Default::default()
+            };
+            let swap = factory.CreateSwapChainForHwnd(&self.device, hwnd, &desc, None, None).ok()?;
+            let _ = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+            let k0 = self.key_tex(key_w, key_h)?;
+            let k1 = self.key_tex(key_w, key_h)?;
+            Some(GpuSurface { swap, back: None, w, h, key_w, key_h, keys: [k0, k1], stars: None })
+        }
+    }
+
+    /// Upload the star layer: premultiplied BGR + twinkle phase in alpha, `w`×`h`.
+    pub fn set_stars(&self, surf: &mut GpuSurface, bgra: &[u8]) -> bool {
+        unsafe {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: surf.w,
+                Height: surf.h,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                ..Default::default()
+            };
+            let init = D3D11_SUBRESOURCE_DATA {
+                pSysMem: bgra.as_ptr() as *const c_void,
+                SysMemPitch: surf.w * 4,
+                SysMemSlicePitch: 0,
+            };
+            let mut tex = None;
+            if self.device.CreateTexture2D(&desc, Some(&init), Some(&mut tex)).is_err() {
+                return false;
+            }
+            let Some(tex) = tex else { return false };
+            let mut srv = None;
+            if self.device.CreateShaderResourceView(&tex, None, Some(&mut srv)).is_err() {
+                return false;
+            }
+            surf.stars = srv;
+            surf.stars.is_some()
+        }
+    }
+
+    fn draw_fullscreen(&self, rtv: &ID3D11RenderTargetView, w: u32, h: u32, ps: &ID3D11PixelShader, cb: &ID3D11Buffer) {
+        unsafe {
+            let ctx = &self.ctx;
+            ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+            ctx.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: w as f32,
+                Height: h as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            }]));
+            ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ctx.IASetInputLayout(None);
+            ctx.VSSetShader(&self.vs, None);
+            ctx.PSSetShader(ps, None);
+            ctx.PSSetConstantBuffers(0, Some(&[Some(cb.clone())]));
+            ctx.Draw(3, 0);
+        }
+    }
+
+    /// Blend key `a` into key `b` by `blend`, add the stars, draw into `rtv`.
+    #[allow(clippy::too_many_arguments)]
+    fn composite(
+        &self,
+        rtv: &ID3D11RenderTargetView,
+        w: u32,
+        h: u32,
+        a: &ID3D11ShaderResourceView,
+        b: &ID3D11ShaderResourceView,
+        stars: Option<ID3D11ShaderResourceView>,
+        blend: f32,
+        time: f32,
+    ) {
+        unsafe {
+            let cp = CompParams {
+                blend,
+                time,
+                stars_on: if stars.is_some() { 1.0 } else { 0.0 },
+                width: w as f32,
+                height: h as f32,
+                _pad: [0.0; 3],
+            };
+            self.ctx.UpdateSubresource(&self.comp_cbuf, 0, None, &cp as *const CompParams as *const c_void, 0, 0);
+            self.ctx.PSSetShaderResources(0, Some(&[Some(a.clone()), Some(b.clone()), stars]));
+            self.ctx.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+            self.draw_fullscreen(rtv, w, h, &self.ps_comp, &self.comp_cbuf);
+            self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
+            // With FLIP_DISCARD the back buffer must be bound again after Present.
+            self.ctx.OMSetRenderTargets(None, None);
+        }
+    }
+
+    /// Render the scene into key frame `slot` (stays on the GPU).
+    pub fn render_key(&self, surf: &GpuSurface, slot: usize, p: &Params) {
+        self.render_key_tex(&surf.keys[slot], surf.key_w, surf.key_h, p);
+    }
+
+    fn render_key_tex(&self, key: &KeyTex, w: u32, h: u32, p: &Params) {
+        unsafe {
+            // Unbind the key textures from the pixel stage before drawing into one.
+            self.ctx.PSSetShaderResources(0, Some(&[None, None, None]));
+            self.ctx.UpdateSubresource(&self.cbuf, 0, None, p as *const Params as *const c_void, 0, 0);
+        }
+        self.draw_fullscreen(&key.rtv, w, h, &self.ps, &self.cbuf);
+        // Unbind it as a target: a texture still bound for output reads as black
+        // when the composite pass then samples it.
+        unsafe { self.ctx.OMSetRenderTargets(None, None) };
+    }
+
+    /// Blend key `older` into the other one by `blend`, add the stars, present.
+    /// `false` when the device is gone.
+    pub fn present(&self, surf: &mut GpuSurface, older: usize, blend: f32, time: f32) -> bool {
+        unsafe {
+            if surf.back.is_none() {
+                let Ok(buf) = surf.swap.GetBuffer::<ID3D11Texture2D>(0) else { return false };
+                let mut rtv = None;
+                if self.device.CreateRenderTargetView(&buf, None, Some(&mut rtv)).is_err() {
+                    return false;
+                }
+                surf.back = rtv;
+            }
+            let Some(back) = surf.back.clone() else { return false };
+            let (a, b) = (surf.keys[older].srv.clone(), surf.keys[1 - older].srv.clone());
+            self.composite(&back, surf.w, surf.h, &a, &b, surf.stars.clone(), blend, time);
+            let hr = surf.swap.Present(1, DXGI_PRESENT(0));
+            let _ = &surf.keys[0].tex;
+            !(hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+        }
+    }
+}
+
 impl Drop for GpuRenderer {
     fn drop(&mut self) {
         unsafe {
@@ -344,9 +669,79 @@ mod tests {
 
     #[test]
     #[ignore = "needs a GPU"]
+    fn key_frame_crossfade_never_goes_dark() {
+        let r = GpuRenderer::new().expect("gpu");
+        let (kw, kh, w, h) = (64u32, 40u32, 128u32, 80u32);
+        let keys = [r.key_tex(kw, kh).unwrap(), r.key_tex(kw, kh).unwrap()];
+        let out = r.key_tex(w, h).unwrap();
+        let p = |time: f32| Params {
+            time,
+            width: kw as f32,
+            height: kh as f32,
+            scene: GpuScene::Smoke as u32 as f32,
+            colors: [[0.05, 0.05, 0.08, 1.0], [0.3, 0.4, 0.6, 1.0], [0.5, 0.6, 0.9, 1.0], [0.9, 0.5, 0.3, 1.0], [1.0, 1.0, 1.0, 1.0]],
+            light: 0.0,
+            _pad: [0.0; 3],
+        };
+        let mean = |r: &GpuRenderer| -> f32 {
+            unsafe {
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: w,
+                    Height: h,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Usage: D3D11_USAGE_STAGING,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                    ..Default::default()
+                };
+                let mut st = None;
+                r.device.CreateTexture2D(&desc, None, Some(&mut st)).unwrap();
+                let st = st.unwrap();
+                r.ctx.CopyResource(&st, &out.tex);
+                let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+                r.ctx.Map(&st, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
+                let mut sum = 0f64;
+                for y in 0..h as usize {
+                    let row = std::slice::from_raw_parts((m.pData as *const u8).add(y * m.RowPitch as usize), w as usize * 4);
+                    for px in row.chunks(4) {
+                        sum += (px[0] as f64 + px[1] as f64 + px[2] as f64) / 3.0;
+                    }
+                }
+                r.ctx.Unmap(&st, 0);
+                (sum / (w * h) as f64) as f32
+            }
+        };
+        // Same sequence as wallpaper::render_gpu at 30 fps with 12 key frames a second.
+        let step = 1.0 / 12.0;
+        let mut key_t = 0.0f32;
+        let mut older = 0usize;
+        r.render_key_tex(&keys[0], kw, kh, &p(0.0));
+        r.render_key_tex(&keys[1], kw, kh, &p(step));
+        let mut vals = Vec::new();
+        for f in 0..30 {
+            let t = f as f32 / 30.0;
+            if t >= key_t + step {
+                let stale = older;
+                older = 1 - stale;
+                key_t += step;
+                r.render_key_tex(&keys[stale], kw, kh, &p(key_t + step));
+            }
+            let blend = ((t - key_t) / step).clamp(0.0, 1.0);
+            r.composite(&out.rtv, w, h, &keys[older].srv, &keys[1 - older].srv, None, blend, t);
+            vals.push(mean(&r));
+        }
+        println!("crossfade means: {vals:?}");
+        let (lo, hi) = vals.iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
+        assert!(lo > hi * 0.9, "brightness dips from {hi} to {lo}");
+    }
+
+    #[test]
+    #[ignore]
     fn shaders_compile_and_draw_every_scene() {
         let mut r = GpuRenderer::new().expect("hardware D3D11 device and shaders");
-        for scene in [GpuScene::Silk, GpuScene::Smoke, GpuScene::Pour] {
+        for scene in [GpuScene::Silk, GpuScene::Smoke, GpuScene::Pour, GpuScene::Nebula] {
             let p = Params {
                 time: 12.0,
                 width: 64.0,

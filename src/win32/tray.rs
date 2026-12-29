@@ -50,7 +50,7 @@ pub enum TrayAction {
     Quit,
 }
 
-/// System tray icon with procedurally generated crisp dark-pill "N" icon and RAII cleanup.
+/// System tray icon (the app's iridescent ring icon) with RAII cleanup.
 pub struct TrayIcon {
     hwnd: HWND,
     callback_msg: u32,
@@ -414,7 +414,32 @@ pub fn show_tray_menu(hwnd: HWND, config: &AppConfig) -> Option<TrayAction> {
 }
 
 /// Procedurally generate a crisp 32x32 dark-pill "N" tray icon via `CreateIconIndirect`.
+/// The app icon (resource 1, the iridescent ring) at the tray's icon size;
+/// falls back to the drawn icon if the resource is missing.
 fn create_iridio_icon() -> windows::core::Result<HICON> {
+    unsafe {
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForSystem();
+        let cx = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(
+            windows::Win32::UI::WindowsAndMessaging::SM_CXSMICON,
+            dpi,
+        )
+        .max(16);
+        if let Ok(hinst) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) {
+            // LoadImageW, not LoadIconWithScaleDown: the latter lives only in
+            // comctl32 v6, which the manifest does not request, so importing it
+            // stops the exe from starting at all. The .ico holds every tray size.
+            use windows::Win32::UI::WindowsAndMessaging::{LoadImageW, IMAGE_ICON, LR_DEFAULTCOLOR};
+            if let Ok(h) = LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, cx, cx, LR_DEFAULTCOLOR) {
+                if !h.is_invalid() {
+                    return Ok(HICON(h.0));
+                }
+            }
+        }
+    }
+    create_drawn_icon()
+}
+
+fn create_drawn_icon() -> windows::core::Result<HICON> {
     const SIZE: i32 = 32;
     let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
 

@@ -151,7 +151,7 @@ pub(super) fn build_appearance(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapsho
     b.group_title("LIVE WALLPAPER");
     b.switch_row(
         "Live wallpaper",
-        "Animated scene behind the desktop icons, in your theme colours, at the Motion pace (Fluid 60 fps, Balanced 30, Battery Saver 15); it stops drawing when windows cover the desktop or an app is fullscreen",
+        "Animated scene behind the desktop icons, in your theme colours, at the Motion pace (Fluid 30 fps, Balanced 20, Battery Saver 12); it stops drawing when windows cover the desktop or an app is fullscreen",
         cfg.live_wallpaper_enabled,
         BoolField::LiveWallpaper,
     );

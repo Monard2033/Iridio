@@ -1,4 +1,4 @@
-## Iridio v0.9.0
+## Iridio v0.9.1
 
 Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**, **Detachable & Top-Bar-Dockable Taskbar**, **Live Wallpapers** and **Desktop Utility Suite** built in pure Rust + Win32 + Direct2D/DirectWrite.
 
@@ -6,9 +6,9 @@ Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**,
 
 ---
 
-### What's New in v0.9.0
+### What's New in v0.9.1
 
-Twenty changes since v0.7.0, one version step each (the patch number rolls over after 9):
+Twenty-one changes since v0.7.0, one version step each (the patch number rolls over after 9):
 
 - **0.7.1 · Fix:** clicked agent, call and notification windows come to the front.
 - **0.7.2 · Manual alarms** in the island Timer tab.
@@ -34,6 +34,7 @@ The last five ship together in one commit:
 - **0.8.8 · GPU live-wallpaper scenes (`src/win32/gpu_scene.rs`):** *Silk* (glossy folds), *Smoke* (swirling smoke with bright rims) and *Pour* (marbled acrylic pour), drawn by a Direct3D 11 pixel shader at a quarter of the screen resolution in the theme colours. Picking a theme picks its scene (e.g. Velvet Night and Mulberry → Silk, Deep Tide, Deep Pine and Obsidian → Smoke, Ember → Pour). Without a usable GPU they fall back to Aurora; they pause like the other scenes.
 - **0.8.9 · Live wallpaper follows Motion:** Fluid 60 fps, Balanced 30, Battery Saver 15 (the separate frame-rate row is gone), paced by a high-resolution timer so frames arrive evenly on high-refresh screens. GPU scenes draw at a sixth of the resolution: about 4-5% of an Intel iGPU at 60 fps on a 2K screen.
 - **0.9.0 · Fix:** maximized apps that draw over their own invisible window border (e.g. AnyDesk) no longer touch the taskbar; Iridio clips them to the reserved work area while they stay maximized and gives the full window back when restored or moved.
+- **0.9.1 · Feature:** new Nebula live-wallpaper scene (warm and cool gas clouds, dust lanes and sharp stars with spikes), smoother edges in Smoke and Pour, and GPU scenes drawn straight with Direct3D on a flip-model swap chain (key frames stay on the GPU, one full-screen pass per frame, no flicker); the wallpaper runs at 30/20/12 fps for Fluid/Balanced/Battery Saver, cutting GPU use from ~40% to ~12% at Fluid. New iridescent ring app icon in the exe, installer and tray.
 - **Releases:** a push to `main` with a new version in `Cargo.toml` now builds and publishes that release (and its tag) automatically.
 
 ### Previous Highlights (v0.7.0)

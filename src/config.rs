@@ -112,12 +112,14 @@ impl MotionMode {
         }
     }
 
-    /// Live-wallpaper frame rate for this mode.
+    /// Live-wallpaper frame rate for this mode. The scenes drift slowly and
+    /// cross-fade between key frames, so 30 fps already looks continuous; each
+    /// full-screen frame costs the GPU (and the compositor) the same at any pace.
     pub fn wallpaper_fps(self) -> u32 {
         match self {
-            MotionMode::Fluid => 60,
-            MotionMode::Balanced => 30,
-            MotionMode::BatterySaver => 15,
+            MotionMode::Fluid => 30,
+            MotionMode::Balanced => 20,
+            MotionMode::BatterySaver => 12,
         }
     }
 
@@ -217,7 +219,7 @@ impl LiveScene {
         match self {
             LiveScene::Aurora => "Aurora",
             LiveScene::Waves => "Waves",
-            LiveScene::Starfield => "Starfield",
+            LiveScene::Starfield => "Nebula",
             LiveScene::Bokeh => "Bokeh",
             LiveScene::Silk => "Silk",
             LiveScene::Smoke => "Smoke",
@@ -227,7 +229,7 @@ impl LiveScene {
 
     /// Scenes drawn by a pixel shader (need a hardware GPU).
     pub fn is_gpu(self) -> bool {
-        matches!(self, LiveScene::Silk | LiveScene::Smoke | LiveScene::Pour)
+        matches!(self, LiveScene::Silk | LiveScene::Smoke | LiveScene::Pour | LiveScene::Starfield)
     }
 }
 

@@ -42,12 +42,14 @@ use crate::state::AppState;
 use crate::theme::{Rgba, SurfacePalette};
 use crate::win32::d2d::{Canvas, D2dEngine, HwndD2dSurface, ScaledLayer};
 use crate::win32::dpi::{self, MonitorRect};
-use crate::win32::gpu_scene::{GpuRenderer, GpuScene, Params};
+use crate::win32::gpu_scene::{GpuRenderer, GpuScene, GpuSurface, Params};
 
 /// The soft scene layer is drawn at 1/LAYER_DIV of the monitor size.
 const LAYER_DIV: u32 = 4;
-/// Shader scenes are soft enough to draw at a sixth of the resolution (a quarter of the GPU time at 60 fps).
-const GPU_LAYER_DIV: u32 = 6;
+/// Shader scenes draw at a quarter of the resolution; their thin edges are anti-aliased in the shader.
+const GPU_LAYER_DIV: u32 = 4;
+/// Shader key frames per second; displayed frames blend between them.
+const KEY_FPS: f32 = 12.0;
 const CHECK_EVERY: Duration = Duration::from_millis(750);
 
 pub fn spawn(state: AppState) {
@@ -73,8 +75,36 @@ struct Screen {
     hwnd: HWND,
     surface: HwndD2dSurface,
     layer: Option<ScaledLayer>,
+    /// Shader scenes: the key frame before `layer`, and the low-res blend of the two.
+    prev: Option<ScaledLayer>,
+    mix: Option<ScaledLayer>,
+    /// Scene time of `prev` (`layer` is one key interval later); NaN = none yet.
+    key_t: f32,
+    /// The faint stars, drawn once at full resolution.
+    stars_layer: Option<ScaledLayer>,
+    /// Shader scenes drawn straight by Direct3D (preferred over the D2D layers).
+    gsurf: Option<GpuSurface>,
+    gsurf_failed: bool,
+    /// Which of the two key frames is the older one.
+    key_older: usize,
+    /// The D2D target must be rebuilt after a swap chain used the window.
+    d2d_stale: bool,
     covered: bool,
     drawn: bool,
+}
+
+impl Screen {
+    fn reset_layers(&mut self) {
+        self.layer = None;
+        self.prev = None;
+        self.mix = None;
+        self.stars_layer = None;
+        self.key_t = f32::NAN;
+        if self.gsurf.take().is_some() {
+            self.d2d_stale = true;
+        }
+        self.gsurf_failed = false;
+    }
 }
 
 fn read_settings(state: &AppState) -> Option<Settings> {
@@ -113,7 +143,7 @@ fn run(state: AppState) {
     let mut monitors: Vec<(i32, i32, i32, i32)> = Vec::new();
     let mut cfg: Option<Settings> = None;
     let mut colors = Colors::from_accent((0x3B, 0x82, 0xF6), false);
-    let stars = make_stars(280);
+    let stars = make_stars(520);
     let motes = make_motes(22);
     let mut anim_t = 0.0f64;
     let mut last_frame = Instant::now();
@@ -122,6 +152,9 @@ fn run(state: AppState) {
     // Shader scenes: created on first use; `gpu_failed` stops retrying on a PC without a usable GPU.
     let mut gpu: Option<GpuRenderer> = None;
     let mut gpu_failed = false;
+    let mut device_lost = false;
+    // Diagnostics: keep animating even when windows cover the desktop (to measure the cost).
+    let force_animate = std::env::var_os("IRIDIO_WALLPAPER_ALWAYS").is_some();
 
     loop {
         pump_messages();
@@ -154,7 +187,7 @@ fn run(state: AppState) {
                 for s in &mut screens {
                     s.drawn = false;
                     // The layer size depends on the scene kind.
-                    s.layer = None;
+                    s.reset_layers();
                 }
             }
             cfg = Some(c);
@@ -189,7 +222,7 @@ fn run(state: AppState) {
             wait(250);
             continue;
         };
-        let animate = !paused_all && screens.iter().any(|s| !s.covered);
+        let animate = force_animate || (!paused_all && screens.iter().any(|s| !s.covered));
         let frame = Duration::from_secs_f64(1.0 / f64::from(c.fps));
         let since = now.saturating_duration_since(last_frame);
         let need_first = screens.iter().any(|s| !s.drawn);
@@ -199,17 +232,24 @@ fn run(state: AppState) {
             }
             last_frame = now;
             for s in &mut screens {
-                if (animate && !s.covered) || !s.drawn {
+                if (animate && (force_animate || !s.covered)) || !s.drawn {
                     if c.scene.is_gpu() && gpu.is_none() && !gpu_failed {
                         gpu = GpuRenderer::new();
                         gpu_failed = gpu.is_none();
                     }
                     let ok = render(&engine, s, c.scene, &colors, anim_t as f32, &stars, &motes, gpu.as_mut());
                     if !ok && c.scene.is_gpu() {
-                        // Device lost (driver reset): make a new one next frame.
-                        gpu = None;
+                        device_lost = true;
                     }
                 }
+            }
+            if device_lost {
+                // Driver reset: drop the device and everything made on it; rebuilt next frame.
+                device_lost = false;
+                for s in &mut screens {
+                    s.reset_layers();
+                }
+                gpu = None;
             }
         }
         let pause = if animate {
@@ -401,6 +441,14 @@ fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect]) -> Vec<S
                 hwnd,
                 surface,
                 layer: None,
+                prev: None,
+                mix: None,
+                key_t: f32::NAN,
+                stars_layer: None,
+                gsurf: None,
+                gsurf_failed: false,
+                key_older: 0,
+                d2d_stale: false,
                 covered: false,
                 drawn: false,
             }),
@@ -544,6 +592,7 @@ struct Colors {
     bg: Rgba,
     deep: Rgba,
     c: [Rgba; 3],
+    neb: [Rgba; 2],
     light: bool,
 }
 
@@ -577,6 +626,18 @@ impl Colors {
         }
     }
 
+    /// Shader slots: deep space, (unused), cool gas (accent), warm gas (its complement), hot core.
+    fn nebula_colors(&self) -> [[f32; 4]; 5] {
+        let v = |c: Rgba| [c.r, c.g, c.b, 1.0];
+        [
+            [0.008, 0.010, 0.022, 1.0],
+            v(self.neb[0]),
+            v(self.neb[0]),
+            v(self.neb[1]),
+            [1.0, 0.95, 0.92, 1.0],
+        ]
+    }
+
     fn from_accent(accent: (u32, u32, u32), light: bool) -> Self {
         let (h, s0, _) = rgb_to_hsl(
             accent.0 as f32 / 255.0,
@@ -604,6 +665,17 @@ impl Colors {
                 hsl(h, if grey { 0.05 } else { 0.60 }, 0.13)
             },
             c: [at(0.0), at(48.0), at(-52.0)],
+            // Accent gas and a warm complement, like emission and reflection nebulae.
+            neb: if grey {
+                [hsl(220.0, 0.08, 0.55), hsl(30.0, 0.10, 0.50)]
+            } else {
+                [hsl(h, 0.80, 0.50), {
+                    // The complement, but never yellow-green (it reads as murky gas).
+                    let c2 = (h + 165.0).rem_euclid(360.0);
+                    let c2 = if (45.0..110.0).contains(&c2) { 18.0 } else { c2 };
+                    hsl(c2, 0.78, 0.52)
+                }]
+            },
             light,
         }
     }
@@ -658,6 +730,8 @@ struct Star {
     z: f32,
     tw: f32,
     ph: f32,
+    /// Colour pick: blue-white, white or warm.
+    hue: f32,
 }
 
 struct Mote {
@@ -686,6 +760,7 @@ fn make_stars(n: usize) -> Vec<Star> {
             z: 0.25 + 0.75 * r.next() * r.next(),
             tw: 0.4 + 1.6 * r.next(),
             ph: r.next() * 6.283,
+            hue: r.next(),
         })
         .collect()
 }
@@ -713,9 +788,19 @@ fn render(
     t: f32,
     stars: &[Star],
     motes: &[Mote],
-    gpu: Option<&mut GpuRenderer>,
+    mut gpu: Option<&mut GpuRenderer>,
 ) -> bool {
+    if let (Some(kind), Some(r)) = (shader_kind(scene), gpu.as_deref_mut()) {
+        if let Some(ok) = render_gpu(s, kind, col, t, stars, r) {
+            return ok;
+        }
+    }
+    if s.d2d_stale {
+        s.d2d_stale = false;
+        let _ = s.surface.recreate(engine);
+    }
     let mut gpu_ok = true;
+    let mut sky_on_gpu = false;
     let (w, h) = (s.surface.width() as f32, s.surface.height() as f32);
     let div = if scene.is_gpu() && gpu.is_some() { GPU_LAYER_DIV } else { LAYER_DIV };
     if s.layer.is_none() {
@@ -730,24 +815,64 @@ fn render(
             LiveScene::Silk => Some(GpuScene::Silk),
             LiveScene::Smoke => Some(GpuScene::Smoke),
             LiveScene::Pour => Some(GpuScene::Pour),
+            LiveScene::Starfield => Some(GpuScene::Nebula),
             _ => None,
         };
         let mut drawn_on_gpu = false;
         if let (Some(kind), Some(r)) = (shader, gpu) {
-            let p = Params {
-                time: t,
+            let params = |time: f32| Params {
+                time,
                 width: lw,
                 height: lh,
                 scene: kind as u32 as f32,
-                colors: col.shader_colors(),
-                light: if col.light { 1.0 } else { 0.0 },
+                colors: if kind == GpuScene::Nebula { col.nebula_colors() } else { col.shader_colors() },
+                // Space stays dark in both themes.
+                light: if col.light && kind != GpuScene::Nebula { 1.0 } else { 0.0 },
                 _pad: [0.0; 3],
             };
-            let mut uploaded = false;
-            gpu_ok = r.render(layer.width(), layer.height(), &p, |rows, pitch| {
-                uploaded = layer.upload(rows, pitch);
-            });
-            drawn_on_gpu = gpu_ok && uploaded;
+            if s.prev.is_none() {
+                s.prev = s.surface.create_layer(layer.width(), layer.height()).ok();
+            }
+            if s.mix.is_none() {
+                s.mix = s.surface.create_layer(layer.width(), layer.height()).ok();
+            }
+            if let (Some(prev), Some(mix)) = (&s.prev, &s.mix) {
+                // The scenes drift slowly, so the shader runs only KEY_FPS times a
+                // second; every displayed frame blends the two nearest key frames.
+                let step = 1.0 / KEY_FPS;
+                let mut draw_key = |dst: &ScaledLayer, time: f32| -> bool {
+                    let mut uploaded = false;
+                    let ok = r.render(dst.width(), dst.height(), &params(time), |rows, pitch| {
+                        uploaded = dst.upload(rows, pitch);
+                    });
+                    gpu_ok &= ok;
+                    ok && uploaded
+                };
+                let mut ok = true;
+                let fresh = s.key_t.is_nan() || t < s.key_t || t >= s.key_t + 2.0 * step;
+                if fresh {
+                    let k = (t / step).floor() * step;
+                    ok = draw_key(prev, k) && draw_key(layer, k + step);
+                    s.key_t = if ok { k } else { f32::NAN };
+                } else if t >= s.key_t + step {
+                    // The newer key becomes the older one; render the next.
+                    let _ = prev.draw(engine, |c| layer.blit(c, 0.0, 0.0, lw, lh));
+                    s.key_t += step;
+                    ok = draw_key(layer, s.key_t + step);
+                    if !ok {
+                        s.key_t = f32::NAN;
+                    }
+                }
+                if ok {
+                    let a = ((t - s.key_t) / step).clamp(0.0, 1.0);
+                    let _ = mix.draw(engine, |c| {
+                        prev.blit(c, 0.0, 0.0, lw, lh);
+                        layer.blit_alpha(c, 0.0, 0.0, lw, lh, a);
+                    });
+                    drawn_on_gpu = true;
+                }
+            }
+            sky_on_gpu = drawn_on_gpu;
         }
         if !drawn_on_gpu {
             // D2D scenes, and the fallback for shader scenes without a GPU
@@ -762,23 +887,188 @@ fn render(
     s.surface.begin_draw();
     {
         let c = s.surface.canvas(engine);
-        match &s.layer {
+        let base = if sky_on_gpu { s.mix.as_ref() } else { s.layer.as_ref() };
+        match base {
             Some(layer) => layer.blit(&c, 0.0, 0.0, w, h),
             None => c.fill_rect(0.0, 0.0, w, h, col.bg),
         }
         if scene == LiveScene::Starfield {
-            draw_stars(&c, w, h, t, col, stars, s.mon.scale());
+            if sky_on_gpu {
+                // Faint stars: drawn once into a full-resolution layer.
+                if s.stars_layer.is_none() {
+                    s.stars_layer = s.surface.create_layer(w as u32, h as u32).ok();
+                    if let Some(sl) = &s.stars_layer {
+                        let _ = sl.draw(engine, |sc| {
+                            sc.clear(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 });
+                            draw_stars(sc, w, h, 0.0, col, stars, s.mon.scale(), true, StarSet::Faint);
+                        });
+                    }
+                }
+                if let Some(sl) = &s.stars_layer {
+                    sl.blit(&c, 0.0, 0.0, w, h);
+                }
+                draw_stars(&c, w, h, t, col, stars, s.mon.scale(), true, StarSet::Bright);
+            } else {
+                draw_stars(&c, w, h, t, col, stars, s.mon.scale(), false, StarSet::All);
+            }
         }
     }
     match s.surface.end_draw() {
         Ok(()) => s.drawn = true,
         Err(e) if e.code() == D2DERR_RECREATE_TARGET => {
-            s.layer = None;
+            s.reset_layers();
             let _ = s.surface.recreate(engine);
         }
         Err(_) => {}
     }
     gpu_ok
+}
+
+fn shader_kind(scene: LiveScene) -> Option<GpuScene> {
+    match scene {
+        LiveScene::Silk => Some(GpuScene::Silk),
+        LiveScene::Smoke => Some(GpuScene::Smoke),
+        LiveScene::Pour => Some(GpuScene::Pour),
+        LiveScene::Starfield => Some(GpuScene::Nebula),
+        _ => None,
+    }
+}
+
+/// Draw a shader scene with Direct3D only: key frames KEY_FPS times a second on
+/// the GPU, one full-screen pass per displayed frame. `None` = no swap chain
+/// for this window (use the D2D path); `Some(false)` = device lost.
+fn render_gpu(
+    s: &mut Screen,
+    kind: GpuScene,
+    col: &Colors,
+    t: f32,
+    stars: &[Star],
+    r: &mut GpuRenderer,
+) -> Option<bool> {
+    let (w, h) = (s.surface.width(), s.surface.height());
+    if s.gsurf.is_none() {
+        if s.gsurf_failed {
+            return None;
+        }
+        s.gsurf = r.create_surface(s.hwnd, w, h, (w / GPU_LAYER_DIV).max(1), (h / GPU_LAYER_DIV).max(1));
+        if s.gsurf.is_none() {
+            s.gsurf_failed = true;
+            return None;
+        }
+        s.key_t = f32::NAN;
+    }
+    let scale = s.mon.scale();
+    let surf = s.gsurf.as_mut()?;
+    if kind == GpuScene::Nebula && !surf.has_stars() {
+        let (sw, sh) = surf.size();
+        let baked = bake_stars(sw, sh, scale, stars);
+        let _ = r.set_stars(surf, &baked);
+    }
+    let (kw, kh) = surf.key_size();
+    let params = |time: f32| Params {
+        time,
+        width: kw as f32,
+        height: kh as f32,
+        scene: kind as u32 as f32,
+        colors: if kind == GpuScene::Nebula { col.nebula_colors() } else { col.shader_colors() },
+        light: if col.light && kind != GpuScene::Nebula { 1.0 } else { 0.0 },
+        _pad: [0.0; 3],
+    };
+    let step = 1.0 / KEY_FPS;
+    if s.key_t.is_nan() || t < s.key_t || t >= s.key_t + 2.0 * step {
+        let k = (t / step).floor() * step;
+        s.key_older = 0;
+        r.render_key(surf, 0, &params(k));
+        r.render_key(surf, 1, &params(k + step));
+        s.key_t = k;
+    } else if t >= s.key_t + step {
+        // The newer key becomes the older one; the old slot gets the next key.
+        let stale = s.key_older;
+        s.key_older = 1 - stale;
+        s.key_t += step;
+        r.render_key(surf, stale, &params(s.key_t + step));
+    }
+    let blend = ((t - s.key_t) / step).clamp(0.0, 1.0);
+    let ok = r.present(surf, s.key_older, blend, t);
+    if ok {
+        s.drawn = true;
+    }
+    Some(ok)
+}
+
+/// The star layer for the GPU path: premultiplied BGR, twinkle phase in alpha.
+fn bake_stars(w: u32, h: u32, scale: f32, stars: &[Star]) -> Vec<u8> {
+    let (wi, hi) = (w as i32, h as i32);
+    let mut acc = vec![0f32; (w * h * 3) as usize];
+    let mut phase = vec![0u8; (w * h) as usize];
+    let mut splat = |x: i32, y: i32, rgb: [f32; 3], k: f32, ph: u8| {
+        if x < 0 || y < 0 || x >= wi || y >= hi || k <= 0.002 {
+            return;
+        }
+        let i = (y * wi + x) as usize;
+        acc[i * 3] += rgb[2] * k;
+        acc[i * 3 + 1] += rgb[1] * k;
+        acc[i * 3 + 2] += rgb[0] * k;
+        if k > 0.05 {
+            phase[i] = ph;
+        }
+    };
+    for (i, st) in stars.iter().enumerate() {
+        let (cx, cy) = (st.x * w as f32, st.y * h as f32);
+        let mag = st.z * st.z * st.z;
+        let a = 0.35 + 0.65 * mag;
+        let tint = if st.hue < 0.45 {
+            [0.78, 0.88, 1.0]
+        } else if st.hue < 0.85 {
+            [1.0, 0.98, 0.95]
+        } else {
+            [1.0, 0.80, 0.62]
+        };
+        let ph = ((st.ph / std::f32::consts::TAU) * 255.0) as u8;
+        let r = (0.45 + 1.6 * mag) * scale;
+        let bright = i % 33 == 0;
+        // Soft disc (and a wide halo for the bright ones).
+        let reach = if bright { r * 6.0 } else { r + 1.5 };
+        let (x0, x1) = ((cx - reach).floor() as i32, (cx + reach).ceil() as i32);
+        let (y0, y1) = ((cy - reach).floor() as i32, (cy + reach).ceil() as i32);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+                let core_r = if bright { r * 1.4 } else { r };
+                let mut k = (core_r + 0.5 - d).clamp(0.0, 1.0) * a;
+                if bright {
+                    k = k.max(0.0) + 0.35 * a * (1.0 - d / reach).max(0.0).powi(2);
+                }
+                let col = if bright && d < core_r { [1.0, 1.0, 1.0] } else { tint };
+                splat(x, y, col, k, ph);
+            }
+        }
+        if bright {
+            // Four diffraction spikes.
+            let len = (9.0 + 16.0 * st.z) * scale;
+            let half = 0.9 * scale;
+            let n = len.ceil() as i32;
+            for o in -n..=n {
+                let fade = (1.0 - o.abs() as f32 / len).max(0.0);
+                let k = 0.55 * a * fade * fade;
+                for wv in -(half.ceil() as i32)..=(half.ceil() as i32) {
+                    let kk = k * (1.0 - wv.abs() as f32 / (half + 1.0)).max(0.0);
+                    splat(cx as i32 + o, cy as i32 + wv, tint, kk, ph);
+                    if o != 0 {
+                        splat(cx as i32 + wv, cy as i32 + o, tint, kk, ph);
+                    }
+                }
+            }
+        }
+    }
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for i in 0..(w * h) as usize {
+        out[i * 4] = (acc[i * 3].min(1.0) * 255.0) as u8;
+        out[i * 4 + 1] = (acc[i * 3 + 1].min(1.0) * 255.0) as u8;
+        out[i * 4 + 2] = (acc[i * 3 + 2].min(1.0) * 255.0) as u8;
+        out[i * 4 + 3] = phase[i];
+    }
+    out
 }
 
 fn draw_aurora(c: &Canvas<'_>, w: f32, h: f32, t: f32, col: &Colors) {
@@ -849,25 +1139,67 @@ fn draw_nebula(c: &Canvas<'_>, w: f32, h: f32, t: f32, col: &Colors) {
     }
 }
 
-fn draw_stars(c: &Canvas<'_>, w: f32, h: f32, t: f32, col: &Colors, stars: &[Star], scale: f32) {
-    for s in stars {
-        let x = (s.x + t * 0.0035 * s.z).rem_euclid(1.0) * w;
+fn draw_stars(
+    c: &Canvas<'_>,
+    w: f32,
+    h: f32,
+    t: f32,
+    col: &Colors,
+    stars: &[Star],
+    scale: f32,
+    dark_sky: bool,
+    set: StarSet,
+) {
+    for (i, s) in stars.iter().enumerate() {
+        let bright = i % 33 == 0;
+        match set {
+            StarSet::Faint if bright => continue,
+            StarSet::Bright if !bright => continue,
+            _ => {}
+        }
+        // Over the nebula the stars stay put (the cached layer cannot move).
+        let drift = if dark_sky { 0.0 } else { t * 0.0035 * s.z };
+        let x = (s.x + drift).rem_euclid(1.0) * w;
         let y = s.y * h;
         let tw = 0.5 + 0.5 * (t * s.tw + s.ph).sin();
-        let a = (0.30 + 0.70 * tw) * s.z;
-        let r = (0.55 + 1.35 * s.z) * scale;
-        let color = if col.light {
-            col.c[(s.ph as usize) % 3].with_alpha(a * 0.8)
+        if !dark_sky && col.light {
+            let a = (0.30 + 0.70 * tw) * s.z;
+            c.fill_circle(x, y, (0.55 + 1.35 * s.z) * scale, col.c[(s.ph as usize) % 3].with_alpha(a * 0.8));
+            continue;
+        }
+        // Most stars are faint pin-pricks; a few are bright.
+        let mag = s.z * s.z * s.z;
+        let a = (0.35 + 0.65 * mag) * (0.75 + 0.25 * tw);
+        let tint = if s.hue < 0.45 {
+            Rgba { r: 0.78, g: 0.88, b: 1.0, a }
+        } else if s.hue < 0.85 {
+            Rgba { r: 1.0, g: 0.98, b: 0.95, a }
         } else {
-            Rgba {
-                r: 0.92,
-                g: 0.95,
-                b: 1.0,
-                a,
-            }
+            Rgba { r: 1.0, g: 0.80, b: 0.62, a }
         };
-        c.fill_circle(x, y, r, color);
+        let r = (0.45 + 1.6 * mag) * scale;
+        // The ~3% brightest get a halo and four diffraction spikes.
+        if bright {
+            let len = (9.0 + 16.0 * s.z) * scale * (0.85 + 0.15 * tw);
+            c.fill_radial_glow(x, y, r * 6.0, r * 6.0, tint.with_alpha(0.35 * a), tint.with_alpha(0.0));
+            let spike = tint.with_alpha(0.55 * a);
+            let thin = 0.9 * scale;
+            c.draw_line(x - len, y, x + len, y, thin, spike);
+            c.draw_line(x, y - len, x, y + len, thin, spike);
+            c.fill_circle(x, y, r * 1.4, Rgba { r: 1.0, g: 1.0, b: 1.0, a });
+        } else {
+            c.fill_circle(x, y, r, tint);
+        }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StarSet {
+    All,
+    /// Everything but the bright, twinkling ones (cached).
+    Faint,
+    /// Only the bright ones with halo and spikes (drawn every frame).
+    Bright,
 }
 
 fn draw_bokeh(c: &Canvas<'_>, w: f32, h: f32, t: f32, col: &Colors, motes: &[Mote]) {
