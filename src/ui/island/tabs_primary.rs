@@ -499,6 +499,15 @@ pub(super) fn render_tab_music(
     let vol_w = (136.0 * scale).min((w - 64.0 * scale).max(60.0));
     let mut f_css = crate::ui::layout::CssTree::new();
     let lyr_btn = f_css.leaf(crate::ui::layout::fixed_width(24.0 * scale));
+    // Sound output chip ("Galaxy Buds4 Pro" / "Speakers"), opens the output list
+    let out_label = state
+        .audio_output_name
+        .as_deref()
+        .map(crate::services::audio_output::short_output_label)
+        .unwrap_or_else(|| "Sound output".to_string());
+    let out_w = (w - vol_w - 64.0 * scale).clamp(0.0, 128.0 * scale);
+    let out_gap = f_css.leaf(crate::ui::layout::fixed_width(6.0 * scale));
+    let out_btn = f_css.leaf(crate::ui::layout::fixed_width(out_w));
     let sp_l = f_css.leaf(crate::ui::layout::flex_item(1.0));
     let vol_bar = f_css.leaf(crate::ui::layout::fixed_width(vol_w));
     let sp_r = f_css.leaf(crate::ui::layout::flex_item(1.0));
@@ -506,7 +515,7 @@ pub(super) fn render_tab_music(
     let footer_row = f_css.row(
         0.0,
         crate::ui::layout::fill_parent(),
-        &[lyr_btn, sp_l, vol_bar, sp_r, pal_btn],
+        &[lyr_btn, out_gap, out_btn, sp_l, vol_bar, sp_r, pal_btn],
     );
     let f_layout = f_css.compute(footer_row, x, vol_y, w, vol_h);
 
@@ -525,6 +534,39 @@ pub(super) fn render_tab_music(
         hits,
         HitAction::ToggleLyrics,
     );
+
+    let orr = f_layout.rect(out_btn);
+    if orr.w >= 60.0 * scale {
+        let lower = state
+            .audio_output_name
+            .as_deref()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let icon = if ["headphone", "headset", "buds", "airpods", "earbud", "hands-free"]
+            .iter()
+            .any(|k| lower.contains(k))
+        {
+            IconId::Headphones
+        } else {
+            IconId::VolumeHigh
+        };
+        draw_icon_text_pill(
+            canvas,
+            orr.x,
+            orr.y,
+            orr.w,
+            orr.h,
+            icon,
+            &out_label,
+            false,
+            scale,
+            palette,
+            font,
+            hover_pos,
+            hits,
+            HitAction::ShowOutputMenu,
+        );
+    }
 
     let vr = f_layout.rect(vol_bar);
     draw_volume_row(
@@ -5711,6 +5753,7 @@ mod tests {
                 sys_offset: 0,
                 agents_offset: 0,
                 mixer_offset: 0,
+                bt_offset: 0,
                 downloads_offset: 0,
                 vpn_offset: 0,
                 pulse_phase: 0.5,
@@ -5780,6 +5823,7 @@ mod tests {
                 sys_offset: 0,
                 agents_offset: 0,
                 mixer_offset: 0,
+                bt_offset: 0,
                 downloads_offset: 0,
                 vpn_offset: 0,
                 pulse_phase: 0.5,

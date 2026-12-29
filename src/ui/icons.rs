@@ -58,6 +58,7 @@ pub enum IconId {
     Note,
     Copy,
     Power,
+    Bluetooth,
     Restart,
     ArrowRightToLine,
 }
@@ -843,6 +844,21 @@ pub fn draw_icon(
                 false,
             );
             canvas.draw_line(scx, hy, scx, snap(cy + 0.34 * size), sw, color);
+        }
+
+        IconId::Bluetooth => {
+            // Bluetooth rune: spine with two crossed arrow heads
+            let (tx, ty) = p(0.0, -0.38);
+            let (bx, by) = p(0.0, 0.38);
+            let (ux, uy) = p(0.20, -0.19);
+            let (dx, dy) = p(0.20, 0.19);
+            let (lx1, ly1) = p(-0.20, 0.17);
+            let (lx2, ly2) = p(-0.20, -0.17);
+            canvas.draw_line(tx, ty, bx, by, sw, color);
+            canvas.draw_line(tx, ty, ux, uy, sw, color);
+            canvas.draw_line(ux, uy, lx1, ly1, sw, color);
+            canvas.draw_line(bx, by, dx, dy, sw, color);
+            canvas.draw_line(dx, dy, lx2, ly2, sw, color);
         }
 
         IconId::Power => {

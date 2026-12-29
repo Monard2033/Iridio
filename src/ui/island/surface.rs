@@ -16,7 +16,7 @@ use super::tabs_primary::{
     render_tab_music, render_tab_notifications, render_tab_timer,
 };
 use super::tabs_secondary::{
-    render_tab_agents, render_tab_downloads, render_tab_mixer, render_tab_scratchpad,
+    render_tab_agents, render_tab_bluetooth, render_tab_downloads, render_tab_mixer, render_tab_scratchpad,
     render_tab_system, render_tab_tools,
 };
 use super::{
@@ -95,6 +95,7 @@ pub fn draw_island_preview(
         sys_offset: 0,
         agents_offset: 0,
         mixer_offset: 0,
+        bt_offset: 0,
         downloads_offset: 0,
         vpn_offset: 0,
         pulse_phase: 0.9,
@@ -2042,6 +2043,8 @@ fn render_collapsed_notice(
 /// Height (logical px) of the live-call strip under the Notifications tab bar;
 /// that tab grows by `CALL_STRIP_H + 6` while a call is active.
 pub(super) const CALL_STRIP_H: f32 = 34.0;
+/// Device rows visible at once on the Bluetooth tab.
+pub(super) const BT_ROWS: usize = 3;
 
 fn render_expanded_content(
     canvas: &Canvas<'_>,
@@ -2282,6 +2285,20 @@ fn render_expanded_content(
             hover_pos,
             &mut hits,
         ),
+        IslandTab::Bluetooth => render_tab_bluetooth(
+            canvas,
+            bx,
+            by,
+            bw,
+            bh,
+            scale,
+            state,
+            palette,
+            font,
+            view.bt_offset,
+            hover_pos,
+            &mut hits,
+        ),
         IslandTab::Mixer => render_tab_mixer(
             canvas,
             bx,
@@ -2331,6 +2348,7 @@ fn tab_icon(tab: IslandTab) -> IconId {
         IslandTab::Scratchpad => IconId::Note,
         IslandTab::Agents => IconId::Sparkles,
         IslandTab::Mixer => IconId::Sliders,
+        IslandTab::Bluetooth => IconId::Bluetooth,
         IslandTab::Downloads => IconId::Download,
         IslandTab::Tools => IconId::Apps,
     }
@@ -3075,6 +3093,7 @@ mod tests {
                 sys_offset: 0,
                 agents_offset: 0,
                 mixer_offset: 0,
+                bt_offset: 0,
                 downloads_offset: 0,
                 vpn_offset: 0,
                 pulse_phase: 0.7,

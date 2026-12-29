@@ -4,6 +4,8 @@ use crate::state::AppState;
 
 pub mod ai_agents;
 pub mod audio;
+pub mod audio_output;
+pub mod bluetooth;
 pub mod brightness;
 pub mod calendar;
 pub mod clipboard;
@@ -97,6 +99,7 @@ pub fn spawn_all(state: AppState) {
     media::spawn(state.clone());
     lyrics::spawn(state.clone());
     audio::spawn(state.clone());
+    bluetooth::spawn(state.clone());
     brightness::spawn(state.clone());
     system_monitor::spawn(state.clone());
     clipboard::spawn(state.clone());

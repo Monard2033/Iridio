@@ -346,6 +346,15 @@ pub(super) enum HitAction {
     SessionVolumeBar(u32),
     ToggleSessionMute(u32),
     MixerPage(i32),
+    /// Bluetooth tab
+    BtConnect(String),
+    BtDisconnect(String),
+    BtToggleRadio,
+    BtPage(i32),
+    BtOpenSettings,
+    BtAddDevice,
+    /// Popup with every sound output; picking one makes it the default.
+    ShowOutputMenu,
     // Downloads
     OpenDownload(usize),
     RevealDownload(usize),
@@ -420,6 +429,7 @@ pub(super) struct LocalUiView<'a> {
     pub(super) sys_offset: usize,
     pub(super) agents_offset: usize,
     pub(super) mixer_offset: usize,
+    pub(super) bt_offset: usize,
     pub(super) downloads_offset: usize,
     pub(super) vpn_offset: usize,
     pub(super) pulse_phase: f32,
@@ -461,6 +471,8 @@ pub(super) struct RenderSnapshot {
     pub(super) clipboard_search: String,
     pub(super) vpn_entries: Vec<VpnEntry>,
     pub(super) privacy: crate::state::PrivacyState,
+    pub(super) bluetooth: crate::state::BluetoothState,
+    pub(super) audio_output_name: Option<String>,
     pub(super) fullscreen_detected: bool,
     pub(super) maximized_detected: bool,
 }
@@ -495,6 +507,8 @@ impl RenderSnapshot {
             clipboard_search: s.clipboard_search.clone(),
             vpn_entries: s.vpn_entries.clone(),
             privacy: s.privacy.clone(),
+            bluetooth: s.bluetooth.clone(),
+            audio_output_name: s.audio_output_name.clone(),
             fullscreen_detected: mon_st.fullscreen,
             maximized_detected: mon_st.maximized,
         }
@@ -633,6 +647,7 @@ struct IslandInner {
     sys_offset: usize,
     agents_offset: usize,
     mixer_offset: usize,
+    bt_offset: usize,
     downloads_offset: usize,
     vpn_offset: usize,
     scroll_accum: i32,
@@ -793,6 +808,7 @@ impl IslandWindow {
             sys_offset: 0,
             agents_offset: 0,
             mixer_offset: 0,
+            bt_offset: 0,
             downloads_offset: 0,
             vpn_offset: 0,
             scroll_accum: 0,
@@ -1011,6 +1027,45 @@ impl Drop for IslandWindow {
 }
 
 impl IslandInner {
+    /// Popup listing every sound output; the chosen one becomes the default.
+    fn show_output_menu(&mut self) {
+        use crate::services::audio_output;
+        use crate::win32::tray::{show_lines_menu, MenuLine};
+        let outs = audio_output::list_outputs();
+        if outs.is_empty() {
+            crate::services::bluetooth::open_uri("ms-settings:sound");
+            return;
+        }
+        let mut lines = vec![MenuLine::Header("Sound output".to_string())];
+        for o in &outs {
+            let mark = if o.is_default { "\u{2713}   " } else { "      " };
+            lines.push(MenuLine::Item(format!("{mark}{}", o.name)));
+        }
+        lines.push(MenuLine::Separator);
+        lines.push(MenuLine::Item("Sound settings".to_string()));
+        let settings_idx = lines.len() - 1;
+        match show_lines_menu(self.hwnd, &lines) {
+            Some(i) if (1..=outs.len()).contains(&i) => {
+                let o = &outs[i - 1];
+                if !o.is_default && audio_output::set_default_output(&o.id) {
+                    if let Ok(mut s) = self.state.lock() {
+                        s.audio_output_name = Some(o.name.clone());
+                        s.push_notice(
+                            "Sound output",
+                            audio_output::short_output_label(&o.name),
+                            None,
+                            crate::state::NoticeKind::Volume,
+                        );
+                        s.dirty_island = true;
+                    }
+                }
+            }
+            Some(i) if i == settings_idx => crate::services::bluetooth::open_uri("ms-settings:sound"),
+            _ => {}
+        }
+        self.local_dirty = true;
+    }
+
     fn monitor_ttl(&self) -> f32 {
         match self.monitor_target {
             // Follow the cursor quickly in single-instance "Focused" mode.
@@ -2185,6 +2240,7 @@ impl IslandInner {
             let base_h = match active_tab {
                 IslandTab::Files if self.show_qr => 252.0,
                 IslandTab::Mixer => 244.0,
+                IslandTab::Bluetooth => 252.0,
                 IslandTab::Controls => 236.0,
                 _ => 228.0,
             };
@@ -2440,6 +2496,7 @@ impl IslandInner {
             sys_offset: self.sys_offset,
             agents_offset: self.agents_offset,
             mixer_offset: self.mixer_offset,
+            bt_offset: self.bt_offset,
             downloads_offset: self.downloads_offset,
             vpn_offset: self.vpn_offset,
             pulse_phase: self.pulse_phase,
@@ -3246,6 +3303,9 @@ impl IslandInner {
                 }
                 if tab == IslandTab::Scratchpad && self.notes_view_snippets {
                     self.ensure_snippets_loaded();
+                }
+                if tab == IslandTab::Bluetooth {
+                    crate::services::bluetooth::request(crate::services::bluetooth::BtCommand::Refresh);
                 }
                 if let Ok(mut s) = self.state.lock() {
                     s.active_tab = tab;
@@ -4115,6 +4175,42 @@ impl IslandInner {
                     s.audio.push_command(AudioCommand::ToggleSessionMute(pid));
                 }
             }
+            HitAction::BtConnect(name) => {
+                crate::services::bluetooth::request(crate::services::bluetooth::BtCommand::Connect(name));
+            }
+            HitAction::BtDisconnect(name) => {
+                crate::services::bluetooth::request(crate::services::bluetooth::BtCommand::Disconnect(
+                    name,
+                ));
+            }
+            HitAction::BtToggleRadio => {
+                let on = self
+                    .state
+                    .lock()
+                    .ok()
+                    .and_then(|s| s.bluetooth.radio_on)
+                    .unwrap_or(false);
+                crate::services::bluetooth::request(crate::services::bluetooth::BtCommand::SetRadio(!on));
+            }
+            HitAction::BtPage(delta) => {
+                let total = self
+                    .state
+                    .lock()
+                    .map(|s| s.bluetooth.devices.len())
+                    .unwrap_or(0);
+                let max_off = total.saturating_sub(surface::BT_ROWS);
+                self.bt_offset = (self.bt_offset as i32 + delta).clamp(0, max_off as i32) as usize;
+                self.local_dirty = true;
+            }
+            HitAction::BtOpenSettings => {
+                crate::services::bluetooth::open_uri("ms-settings:bluetooth");
+            }
+            HitAction::BtAddDevice => {
+                crate::services::bluetooth::open_uri("ms-settings-connectabledevices:devicediscovery");
+            }
+            HitAction::ShowOutputMenu => {
+                self.show_output_menu();
+            }
             HitAction::MixerPage(delta) => {
                 let total = self
                     .state
@@ -4577,6 +4673,7 @@ pub(super) fn notice_kind_icon(kind: NoticeKind) -> IconId {
         NoticeKind::Clipboard => IconId::Clipboard,
         NoticeKind::Obs => IconId::Monitor,
         NoticeKind::Power => IconId::Battery,
+        NoticeKind::Bluetooth => IconId::Bluetooth,
         NoticeKind::Success => IconId::Sparkles,
         NoticeKind::Warning => IconId::Bell,
         NoticeKind::Notification | NoticeKind::Info => IconId::Bell,
@@ -4745,6 +4842,7 @@ fn target_tab_for_collapsed_state(s: &SharedState) -> Option<IslandTab> {
                     return Some(IslandTab::Controls);
                 }
                 NoticeKind::Obs => return Some(IslandTab::Tools),
+                NoticeKind::Bluetooth => return Some(IslandTab::Bluetooth),
                 NoticeKind::Info | NoticeKind::Success | NoticeKind::Warning => {
                     let t_low = notice.title.to_ascii_lowercase();
                     if t_low.contains("download") {

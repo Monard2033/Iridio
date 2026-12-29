@@ -14,6 +14,7 @@ pub type AppState = Arc<Mutex<SharedState>>;
 pub enum IslandTab {
     Music,
     Controls,
+    Bluetooth,
     Notifications,
     Files,
     Clipboard,
@@ -30,6 +31,7 @@ impl IslandTab {
     pub const ALL: &'static [IslandTab] = &[
         IslandTab::Music,
         IslandTab::Controls,
+        IslandTab::Bluetooth,
         IslandTab::Notifications,
         IslandTab::Files,
         IslandTab::Clipboard,
@@ -46,6 +48,7 @@ impl IslandTab {
         match self {
             IslandTab::Music => "Music",
             IslandTab::Controls => "Controls",
+            IslandTab::Bluetooth => "Bluetooth",
             IslandTab::Notifications => "Alerts",
             IslandTab::Files => "Files",
             IslandTab::Clipboard => "Clip",
@@ -68,6 +71,57 @@ impl IslandTab {
         let idx = Self::ALL.iter().position(|&t| t == self).unwrap_or(0);
         Self::ALL[(idx + Self::ALL.len() - 1) % Self::ALL.len()]
     }
+}
+
+/// What kind of thing a paired Bluetooth device is (picks its icon).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BtKind {
+    Headphones,
+    Speaker,
+    Watch,
+    Controller,
+    Keyboard,
+    Mouse,
+    Phone,
+    Computer,
+    Other,
+}
+
+impl BtKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            BtKind::Headphones => "Headphones",
+            BtKind::Speaker => "Speaker",
+            BtKind::Watch => "Watch",
+            BtKind::Controller => "Controller",
+            BtKind::Keyboard => "Keyboard",
+            BtKind::Mouse => "Mouse",
+            BtKind::Phone => "Phone",
+            BtKind::Computer => "Computer",
+            BtKind::Other => "Device",
+        }
+    }
+}
+
+/// One paired Bluetooth device (classic and LE entries of the same name merged).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BtDevice {
+    pub name: String,
+    pub kind: BtKind,
+    pub connected: bool,
+    /// Last battery level Windows reported (only meaningful while connected).
+    pub battery: Option<u8>,
+    /// Has an audio endpoint, so it can be connected / disconnected from here.
+    pub audio: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BluetoothState {
+    /// None until the radio was read, or when the PC has no Bluetooth.
+    pub radio_on: Option<bool>,
+    pub devices: Vec<BtDevice>,
+    /// Device name being connected / disconnected right now.
+    pub busy: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -361,6 +415,8 @@ pub enum NoticeKind {
     Clipboard,
     Obs,
     Power,
+    /// A Bluetooth device connected / disconnected.
+    Bluetooth,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -932,6 +988,10 @@ pub struct SharedState {
     pub network: NetworkStatus,
     pub privacy: PrivacyState,
     pub input_lang: InputLang,
+    /// Paired Bluetooth devices and the radio state.
+    pub bluetooth: BluetoothState,
+    /// Friendly name of the default sound output ("Speakers (Realtek(R) Audio)").
+    pub audio_output_name: Option<String>,
 
     next_id: u64,
 }
@@ -1004,6 +1064,8 @@ impl SharedState {
             network: NetworkStatus::default(),
             privacy: PrivacyState::default(),
             input_lang: InputLang::default(),
+            bluetooth: BluetoothState::default(),
+            audio_output_name: None,
             next_id: 1,
         }
     }

@@ -39,6 +39,7 @@ fn run_loop(state: AppState) {
     let mut last_muted: Option<bool> = None;
     let mut last_mic_muted: Option<bool> = None;
     let mut last_sessions_poll = Instant::now() - Duration::from_secs(10);
+    let mut last_output_poll = Instant::now() - Duration::from_secs(10);
 
     loop {
         if should_quit(&state) {
@@ -54,6 +55,18 @@ fn run_loop(state: AppState) {
         {
             thread::sleep(Duration::from_millis(500));
             continue;
+        }
+
+        // 0. Name of the default sound output (shown on the Music tab)
+        if last_output_poll.elapsed() >= Duration::from_secs(2) {
+            last_output_poll = Instant::now();
+            let name = crate::services::audio_output::default_output_name();
+            if let Ok(mut s) = state.lock() {
+                if s.audio_output_name != name {
+                    s.audio_output_name = name;
+                    s.dirty_island = true;
+                }
+            }
         }
 
         // 1. Drain pending AudioCommands
