@@ -69,6 +69,7 @@ pub mod surface;
 pub mod tabs_primary;
 pub mod tabs_secondary;
 pub mod tabs_tasks;
+pub mod tabs_calendar;
 use surface::{draw_stealth_trigger, render_island_surface};
 
 static REGISTER_ISLAND_CLASS: Once = Once::new();
@@ -324,6 +325,25 @@ pub(super) enum HitAction {
     ClearDoneTasks,
     CopyTasks,
     TasksPage(i32),
+    // Calendar tab
+    CalMonth(i32),
+    CalToday,
+    CalSelectDay(chrono::NaiveDate),
+    CalNewEvent,
+    CalEditEvent(u64),
+    CalDeleteEvent(u64),
+    CalJoin(String),
+    /// Focus a text field of the event editor: 0 = title, 1 = link.
+    CalFocus(u8),
+    CalPasteLink,
+    CalTimeAdjust(i32),
+    CalToggleAllDay,
+    CalDurationMenu,
+    CalRemindMenu,
+    CalRepeatMenu,
+    CalSave,
+    CalCancel,
+    CalPage(i32),
     SelectScratchTab(usize),
     AddScratchTab,
     ScratchPasteClip,
@@ -443,6 +463,12 @@ pub(super) struct LocalUiView<'a> {
     pub(super) task_input: &'a str,
     pub(super) task_input_focused: bool,
     pub(super) tasks_offset: usize,
+    pub(super) cal_year: i32,
+    pub(super) cal_month: u32,
+    pub(super) cal_selected: chrono::NaiveDate,
+    pub(super) cal_draft: Option<&'a crate::services::my_events::MyEvent>,
+    pub(super) cal_focus: Option<u8>,
+    pub(super) cal_offset: usize,
     pub(super) sys_offset: usize,
     pub(super) agents_offset: usize,
     pub(super) mixer_offset: usize,
@@ -667,6 +693,12 @@ struct IslandInner {
     task_input: String,
     task_input_focused: bool,
     tasks_offset: usize,
+    cal_year: i32,
+    cal_month: u32,
+    cal_selected: chrono::NaiveDate,
+    cal_draft: Option<crate::services::my_events::MyEvent>,
+    cal_focus: Option<u8>,
+    cal_offset: usize,
     sys_offset: usize,
     agents_offset: usize,
     mixer_offset: usize,
@@ -832,6 +864,12 @@ impl IslandWindow {
             task_input: String::new(),
             task_input_focused: false,
             tasks_offset: 0,
+            cal_year: chrono::Datelike::year(&chrono::Local::now().date_naive()),
+            cal_month: chrono::Datelike::month(&chrono::Local::now().date_naive()),
+            cal_selected: chrono::Local::now().date_naive(),
+            cal_draft: None,
+            cal_focus: None,
+            cal_offset: 0,
             sys_offset: 0,
             agents_offset: 0,
             mixer_offset: 0,
@@ -1054,6 +1092,196 @@ impl Drop for IslandWindow {
 }
 
 impl IslandInner {
+    fn cal_mark_dirty(&mut self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.dirty_island = true;
+        }
+        self.local_dirty = true;
+    }
+
+    fn cal_step_month(&mut self, delta: i32) {
+        use chrono::Datelike;
+        let idx = self.cal_year * 12 + self.cal_month as i32 - 1 + delta;
+        self.cal_year = idx.div_euclid(12);
+        self.cal_month = (idx.rem_euclid(12) + 1) as u32;
+        let today = chrono::Local::now().date_naive();
+        let day = if today.year() == self.cal_year && today.month() == self.cal_month {
+            today
+        } else {
+            chrono::NaiveDate::from_ymd_opt(self.cal_year, self.cal_month, 1).unwrap_or(today)
+        };
+        self.cal_select(day);
+    }
+
+    fn cal_select(&mut self, d: chrono::NaiveDate) {
+        use chrono::Datelike;
+        self.cal_selected = d;
+        self.cal_year = d.year();
+        self.cal_month = d.month();
+        self.cal_offset = 0;
+        if let Some(draft) = self.cal_draft.as_mut() {
+            draft.date = d;
+        }
+        self.local_dirty = true;
+    }
+
+    fn cal_page(&mut self, delta: i32) {
+        let n = tabs_calendar::day_rows(self.cal_selected).len();
+        let max_off = n.saturating_sub(tabs_calendar::DAY_ROWS);
+        self.cal_offset = (self.cal_offset as i32 + delta).clamp(0, max_off as i32) as usize;
+        self.local_dirty = true;
+    }
+
+    fn cal_save(&mut self) {
+        let Some(mut d) = self.cal_draft.clone() else {
+            return;
+        };
+        d.title = d.title.trim().to_string();
+        d.link = d.link.trim().to_string();
+        if d.title.is_empty() {
+            self.set_cal_focus(Some(0));
+            notifications::push_toast(
+                &self.state,
+                "Calendar",
+                "Give the event a title first",
+                None,
+                NoticeKind::Warning,
+            );
+            return;
+        }
+        let summary = tabs_calendar::saved_summary(&d);
+        crate::services::my_events::upsert(d);
+        self.cal_draft = None;
+        self.set_cal_focus(None);
+        notifications::push_toast(&self.state, "Event saved", summary, None, NoticeKind::Success);
+        self.cal_mark_dirty();
+    }
+
+    /// 0 = duration, 1 = reminder, 2 = repeat.
+    fn cal_option_menu(&mut self, which: u8) {
+        use crate::win32::tray::{show_lines_menu, MenuLine};
+        let Some(d) = self.cal_draft.as_ref() else {
+            return;
+        };
+        let (title, options): (&str, Vec<(String, bool)>) = match which {
+            0 => (
+                "Duration",
+                tabs_calendar::DURATIONS
+                    .iter()
+                    .map(|&m| (tabs_calendar::duration_label(m), d.duration_min == m))
+                    .collect(),
+            ),
+            1 => (
+                "Remind me",
+                tabs_calendar::REMINDERS
+                    .iter()
+                    .map(|&r| (tabs_calendar::remind_label(r), d.remind_min == r))
+                    .collect(),
+            ),
+            _ => (
+                "Repeat",
+                crate::services::my_events::Repeat::ALL
+                    .iter()
+                    .map(|&r| (r.label().to_string(), d.repeat == r))
+                    .collect(),
+            ),
+        };
+        let mut lines = vec![MenuLine::Header(title.to_string())];
+        for (label, on) in &options {
+            lines.push(MenuLine::Item(if *on {
+                format!("✓  {label}")
+            } else {
+                format!("     {label}")
+            }));
+        }
+        let Some(choice) = show_lines_menu(self.hwnd, &lines) else {
+            return;
+        };
+        let i = choice.wrapping_sub(1);
+        if let Some(d) = self.cal_draft.as_mut() {
+            match which {
+                0 => {
+                    if let Some(&m) = tabs_calendar::DURATIONS.get(i) {
+                        d.duration_min = m;
+                    }
+                }
+                1 => {
+                    if let Some(&r) = tabs_calendar::REMINDERS.get(i) {
+                        d.remind_min = r;
+                    }
+                }
+                _ => {
+                    if let Some(&r) = crate::services::my_events::Repeat::ALL.get(i) {
+                        d.repeat = r;
+                    }
+                }
+            }
+        }
+        self.local_dirty = true;
+    }
+
+    fn handle_cal_key(&mut self, vk: u16) -> bool {
+        const VK_BACK: u16 = 0x08;
+        const VK_TAB: u16 = 0x09;
+        const VK_RETURN: u16 = 0x0D;
+        const VK_ESCAPE: u16 = 0x1B;
+        const VK_V: u16 = 0x56;
+        let ctrl = unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
+        let field = self.cal_focus.unwrap_or(0);
+        match vk {
+            VK_RETURN => {
+                self.cal_save();
+                true
+            }
+            VK_ESCAPE => {
+                self.set_cal_focus(None);
+                true
+            }
+            VK_TAB => {
+                self.set_cal_focus(Some(if field == 0 { 1 } else { 0 }));
+                true
+            }
+            VK_BACK => {
+                if let Some(d) = self.cal_draft.as_mut() {
+                    let s = if field == 0 { &mut d.title } else { &mut d.link };
+                    if ctrl {
+                        while s.ends_with(' ') {
+                            s.pop();
+                        }
+                        while let Some(c) = s.chars().next_back() {
+                            if c == ' ' {
+                                break;
+                            }
+                            s.pop();
+                        }
+                    } else {
+                        s.pop();
+                    }
+                }
+                self.local_dirty = true;
+                true
+            }
+            VK_V if ctrl => {
+                if let Some(text) = clipboard::get_clipboard_text() {
+                    let line: String = text
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty())
+                        .unwrap_or("")
+                        .to_string();
+                    if let Some(d) = self.cal_draft.as_mut() {
+                        let s = if field == 0 { &mut d.title } else { &mut d.link };
+                        let room = 400usize.saturating_sub(s.chars().count());
+                        s.extend(line.chars().take(room));
+                    }
+                    self.local_dirty = true;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Change the task list, save it and repaint.
     fn edit_tasks(&mut self, f: impl FnOnce(&mut crate::state::TasksState)) {
         let saved = if let Ok(mut s) = self.state.lock() {
@@ -1403,6 +1631,9 @@ impl IslandInner {
         if !expand && self.task_input_focused {
             self.set_task_input_focus(false);
         }
+        if !expand && self.cal_focus.is_some() {
+            self.set_cal_focus(None);
+        }
         if !expand && self.clip_search_focused {
             self.set_clip_search_focus(false);
         }
@@ -1481,9 +1712,33 @@ impl IslandInner {
     }
 
     /// Notes → Tasks input box: take or give back keyboard focus.
+    /// Calendar event editor: focus the title (0) or link (1) field, or none.
+    fn set_cal_focus(&mut self, field: Option<u8>) {
+        if self.cal_focus == field {
+            return;
+        }
+        if field.is_some() {
+            if self.clip_search_focused {
+                self.set_clip_search_focus(false);
+            }
+            if self.task_input_focused {
+                self.set_task_input_focus(false);
+            }
+        }
+        let was = self.cal_focus.is_some();
+        self.cal_focus = field;
+        if was != field.is_some() {
+            self.set_typing_window(field.is_some());
+        }
+        self.local_dirty = true;
+    }
+
     fn set_task_input_focus(&mut self, focused: bool) {
         if self.task_input_focused == focused {
             return;
+        }
+        if focused && self.cal_focus.is_some() {
+            self.set_cal_focus(None);
         }
         if focused && self.clip_search_focused {
             self.set_clip_search_focus(false);
@@ -1525,6 +1780,9 @@ impl IslandInner {
     }
 
     fn handle_key_down(&mut self, vk: u16) -> bool {
+        if self.cal_focus.is_some() {
+            return self.handle_cal_key(vk);
+        }
         if self.task_input_focused {
             return self.handle_task_key(vk);
         }
@@ -1602,6 +1860,19 @@ impl IslandInner {
     }
 
     fn handle_char(&mut self, code: u32) -> bool {
+        if let Some(field) = self.cal_focus {
+            if code < 0x20 || code == 0x7F {
+                return true;
+            }
+            if let (Some(ch), Some(d)) = (char::from_u32(code), self.cal_draft.as_mut()) {
+                let s = if field == 0 { &mut d.title } else { &mut d.link };
+                if s.chars().count() < 400 {
+                    s.push(ch);
+                }
+            }
+            self.local_dirty = true;
+            return true;
+        }
         if self.task_input_focused {
             if code < 0x20 || code == 0x7F {
                 return true;
@@ -2471,6 +2742,7 @@ impl IslandInner {
             let base_h = match active_tab {
                 IslandTab::Files if self.show_qr => 252.0,
                 IslandTab::Scratchpad if self.notes_view_tasks => 300.0,
+                IslandTab::Calendar => 300.0,
                 IslandTab::Mixer => 244.0,
                 IslandTab::Bluetooth => 252.0,
                 IslandTab::Controls => 236.0,
@@ -2729,6 +3001,12 @@ impl IslandInner {
             task_input: self.task_input.as_str(),
             task_input_focused: self.task_input_focused,
             tasks_offset: self.tasks_offset,
+            cal_year: self.cal_year,
+            cal_month: self.cal_month,
+            cal_selected: self.cal_selected,
+            cal_draft: self.cal_draft.as_ref(),
+            cal_focus: self.cal_focus,
+            cal_offset: self.cal_offset,
             sys_offset: self.sys_offset,
             agents_offset: self.agents_offset,
             mixer_offset: self.mixer_offset,
@@ -2912,6 +3190,9 @@ impl IslandInner {
             if self.task_input_focused {
                 self.set_task_input_focus(false);
             }
+            if self.cal_focus.is_some() {
+                self.set_cal_focus(None);
+            }
             if !self.expanded {
                 self.set_expanded(true, false);
             }
@@ -2925,6 +3206,14 @@ impl IslandInner {
             )
         {
             self.set_task_input_focus(false);
+        }
+        if self.cal_focus.is_some()
+            && !matches!(
+                region.action,
+                HitAction::CalFocus(_) | HitAction::CalPasteLink | HitAction::CalSave
+            )
+        {
+            self.set_cal_focus(None);
         }
         if self.clip_search_focused
             && !matches!(
@@ -3108,6 +3397,20 @@ impl IslandInner {
                 .find(|r| r.contains(hx, hy))
                 .map(|r| r.action.clone())
         });
+
+        if active_tab == IslandTab::Calendar && zone == WheelZone::SectionBody {
+            let over_grid = matches!(
+                hovered_hit,
+                Some(HitAction::CalSelectDay(_) | HitAction::CalMonth(_) | HitAction::CalToday)
+            );
+            let step = if (delta > 0) != reverse_scroll { -1 } else { 1 };
+            if over_grid {
+                self.cal_step_month(step);
+            } else if self.cal_draft.is_none() {
+                self.cal_page(step);
+            }
+            return;
+        }
 
         match zone {
             WheelZone::OrbitControls => {
@@ -4240,6 +4543,84 @@ impl IslandInner {
                     );
                 }
             }
+            HitAction::CalMonth(d) => self.cal_step_month(d),
+            HitAction::CalToday => {
+                let today = chrono::Local::now().date_naive();
+                self.cal_select(today);
+            }
+            HitAction::CalSelectDay(d) => self.cal_select(d),
+            HitAction::CalNewEvent => {
+                self.cal_draft = Some(tabs_calendar::new_draft(self.cal_selected));
+                self.set_cal_focus(Some(0));
+                self.local_dirty = true;
+            }
+            HitAction::CalEditEvent(id) => {
+                if let Some(ev) = crate::services::my_events::get(id) {
+                    self.cal_draft = Some(ev);
+                    self.set_cal_focus(None);
+                    self.local_dirty = true;
+                }
+            }
+            HitAction::CalDeleteEvent(id) => {
+                let title = crate::services::my_events::get(id).map(|e| e.title);
+                crate::services::my_events::remove(id);
+                if self.cal_draft.as_ref().map(|d| d.id) == Some(id) {
+                    self.cal_draft = None;
+                    self.set_cal_focus(None);
+                }
+                if let Some(t) = title {
+                    notifications::push_toast(
+                        &self.state,
+                        "Event deleted",
+                        t,
+                        None,
+                        NoticeKind::Info,
+                    );
+                }
+                self.cal_mark_dirty();
+            }
+            HitAction::CalJoin(url) => {
+                crate::services::my_events::open_link(&url);
+            }
+            HitAction::CalFocus(field) => {
+                self.set_cal_focus(Some(field));
+            }
+            HitAction::CalPasteLink => {
+                if let Some(text) = clipboard::get_clipboard_text() {
+                    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+                    if let Some(d) = self.cal_draft.as_mut() {
+                        d.link = line.chars().take(400).collect();
+                    }
+                    self.local_dirty = true;
+                }
+            }
+            HitAction::CalTimeAdjust(delta) => {
+                if let Some(d) = self.cal_draft.as_mut() {
+                    let cur = i32::from(d.start_min.unwrap_or(9 * 60));
+                    let next = (cur + delta).rem_euclid(24 * 60);
+                    d.start_min = Some(next as u16);
+                }
+                self.local_dirty = true;
+            }
+            HitAction::CalToggleAllDay => {
+                if let Some(d) = self.cal_draft.as_mut() {
+                    d.start_min = match d.start_min {
+                        Some(_) => None,
+                        None => Some(9 * 60),
+                    };
+                }
+                self.local_dirty = true;
+            }
+            HitAction::CalDurationMenu => self.cal_option_menu(0),
+            HitAction::CalRemindMenu => self.cal_option_menu(1),
+            HitAction::CalRepeatMenu => self.cal_option_menu(2),
+            HitAction::CalSave => self.cal_save(),
+            HitAction::CalCancel => {
+                self.cal_draft = None;
+                self.set_cal_focus(None);
+                self.local_dirty = true;
+            }
+            HitAction::CalPage(delta) => self.cal_page(delta),
             HitAction::TasksPage(delta) => {
                 let total = self.state.lock().map(|s| s.tasks.items.len()).unwrap_or(0);
                 let max_off = total.saturating_sub(tabs_tasks::TASK_ROWS);
@@ -4753,6 +5134,9 @@ unsafe extern "system" fn island_wnd_proc(
                     if inner.task_input_focused {
                         inner.set_task_input_focus(false);
                     }
+                    if inner.cal_focus.is_some() {
+                        inner.set_cal_focus(None);
+                    }
                     return LRESULT(0);
                 }
                 WM_DROPFILES => {
@@ -4987,7 +5371,9 @@ pub(super) fn push_hit(
 pub(super) fn notice_kind_color(kind: NoticeKind, palette: &SurfacePalette) -> Rgba {
     match kind {
         NoticeKind::Success | NoticeKind::Timer => palette.success,
-        NoticeKind::Warning | NoticeKind::Power | NoticeKind::Task => palette.warning,
+        NoticeKind::Warning | NoticeKind::Power | NoticeKind::Task | NoticeKind::Calendar => {
+            palette.warning
+        }
         NoticeKind::Obs => palette.danger,
         _ => palette.accent,
     }
@@ -5005,6 +5391,7 @@ pub(super) fn notice_kind_icon(kind: NoticeKind) -> IconId {
         NoticeKind::Power => IconId::Battery,
         NoticeKind::Bluetooth => IconId::Bluetooth,
         NoticeKind::Task => IconId::Note,
+        NoticeKind::Calendar => IconId::Calendar,
         NoticeKind::Success => IconId::Sparkles,
         NoticeKind::Warning => IconId::Bell,
         NoticeKind::Notification | NoticeKind::Info => IconId::Bell,
@@ -5175,6 +5562,7 @@ fn target_tab_for_collapsed_state(s: &SharedState) -> Option<IslandTab> {
                 NoticeKind::Obs => return Some(IslandTab::Tools),
                 NoticeKind::Bluetooth => return Some(IslandTab::Bluetooth),
                 NoticeKind::Task => return Some(IslandTab::Scratchpad),
+                NoticeKind::Calendar => return Some(IslandTab::Calendar),
                 NoticeKind::Info | NoticeKind::Success | NoticeKind::Warning => {
                     let t_low = notice.title.to_ascii_lowercase();
                     if t_low.contains("download") {

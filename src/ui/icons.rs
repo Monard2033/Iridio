@@ -59,6 +59,7 @@ pub enum IconId {
     Copy,
     Power,
     Bluetooth,
+    Calendar,
     Restart,
     ArrowRightToLine,
 }
@@ -844,6 +845,25 @@ pub fn draw_icon(
                 false,
             );
             canvas.draw_line(scx, hy, scx, snap(cy + 0.34 * size), sw, color);
+        }
+
+        IconId::Calendar => {
+            // Page with a header bar and two binder rings
+            let w = 0.66 * size;
+            let h = 0.58 * size;
+            let x0 = snap(cx - w * 0.5);
+            let y0 = snap(cy - h * 0.5 + 0.04 * size);
+            canvas.stroke_rounded_rect(x0, y0, w, h, 0.10 * size, 0.10 * size, sw, color);
+            let hy = snap(y0 + h * 0.30);
+            canvas.draw_line(x0, hy, x0 + w, hy, sw, color);
+            let (r1x, r1y) = p(-0.17, -0.33);
+            let (r2x, r2y) = p(0.17, -0.33);
+            canvas.draw_line(r1x, r1y, r1x, r1y + 0.14 * size, sw, color);
+            canvas.draw_line(r2x, r2y, r2x, r2y + 0.14 * size, sw, color);
+            let dot = (0.045 * size).max(1.0);
+            canvas.fill_circle(cx - 0.14 * size, cy + 0.12 * size, dot, color);
+            canvas.fill_circle(cx, cy + 0.12 * size, dot, color);
+            canvas.fill_circle(cx + 0.14 * size, cy + 0.12 * size, dot, color);
         }
 
         IconId::Bluetooth => {

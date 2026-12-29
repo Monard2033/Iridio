@@ -19,6 +19,7 @@ pub enum IslandTab {
     Files,
     Clipboard,
     Timer,
+    Calendar,
     System,
     Scratchpad,
     Agents,
@@ -36,6 +37,7 @@ impl IslandTab {
         IslandTab::Files,
         IslandTab::Clipboard,
         IslandTab::Timer,
+        IslandTab::Calendar,
         IslandTab::System,
         IslandTab::Scratchpad,
         IslandTab::Agents,
@@ -53,6 +55,7 @@ impl IslandTab {
             IslandTab::Files => "Files",
             IslandTab::Clipboard => "Clip",
             IslandTab::Timer => "Timer",
+            IslandTab::Calendar => "Calendar",
             IslandTab::System => "System",
             IslandTab::Scratchpad => "Notes",
             IslandTab::Agents => "Agents",
@@ -419,6 +422,8 @@ pub enum NoticeKind {
     Bluetooth,
     /// A task reminder (Notes → Tasks).
     Task,
+    /// A calendar event reminder.
+    Calendar,
 }
 
 #[derive(Debug, Clone, Default)]

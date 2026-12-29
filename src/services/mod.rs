@@ -17,6 +17,7 @@ pub mod git_context;
 pub mod input_lang;
 pub mod lyrics;
 pub mod media;
+pub mod my_events;
 pub mod network;
 pub mod notifications;
 pub mod ocr;

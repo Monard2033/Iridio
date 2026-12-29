@@ -91,6 +91,8 @@ const ALARM_RING_SECS: u64 = 60;
 const ALARM_NOTICE_PREFIX: &str = "Alarm";
 /// Title prefix of a task reminder notice.
 const TASK_NOTICE_PREFIX: &str = "Task";
+/// Title prefix of a calendar reminder notice.
+const EVENT_NOTICE_PREFIX: &str = "Event";
 
 /// Play a subtle native Windows notification chime.
 pub fn play_notification_beep() {
@@ -123,6 +125,8 @@ fn run_loop(state: AppState) {
     let mut last_sec_tick = Instant::now();
     let mut applied_keep_awake = false;
     let mut alarm_ring_until: Option<Instant> = None;
+    // Calendar reminders fire for moments after this (never for ones missed while off).
+    let mut last_event_check = Local::now();
     let mut alarm_ring_tick: u32 = 0;
 
     loop {
@@ -194,6 +198,37 @@ fn run_loop(state: AppState) {
                     alarm_ring_until = Some(Instant::now() + Duration::from_secs(ALARM_RING_SECS));
                     alarm_ring_tick = 0;
                 }
+                // Calendar event reminders (own events; meetings with a link).
+                if (now_local - last_event_check).num_seconds() >= 5 {
+                    let due_events =
+                        crate::services::my_events::due_between(last_event_check, now_local);
+                    last_event_check = now_local;
+                    for e in &due_events {
+                        let when = e.start.format("%H:%M").to_string();
+                        let title = if e.minutes_before <= 0 {
+                            format!("{EVENT_NOTICE_PREFIX} · now · {when}")
+                        } else {
+                            format!("{EVENT_NOTICE_PREFIX} · in {} min · {when}", e.minutes_before)
+                        };
+                        let body = if e.link.is_some() {
+                            format!("{} — Join from Calendar", e.title)
+                        } else {
+                            e.title.clone()
+                        };
+                        s.push_notification("Calendar", title.clone(), body.clone(), NoticeKind::Calendar);
+                        s.push_notice(title, body, None, NoticeKind::Calendar);
+                        if let Some(n) = s.active_notice.as_mut() {
+                            n.expires_at = Instant::now() + Duration::from_secs(ALARM_RING_SECS);
+                        }
+                    }
+                    if !due_events.is_empty() {
+                        s.dirty_island = true;
+                        alarm_ring_until =
+                            Some(Instant::now() + Duration::from_secs(ALARM_RING_SECS));
+                        alarm_ring_tick = 0;
+                    }
+                }
+
                 // Task reminders (Notes → Tasks): ring like an alarm.
                 let due_tasks = s.tasks.take_due(now_ms);
                 if !due_tasks.is_empty() {
@@ -221,6 +256,8 @@ fn run_loop(state: AppState) {
                         .map(|n| {
                             (n.kind == NoticeKind::Timer && n.title.starts_with(ALARM_NOTICE_PREFIX))
                                 || (n.kind == NoticeKind::Task && n.title.starts_with(TASK_NOTICE_PREFIX))
+                                || (n.kind == NoticeKind::Calendar
+                                    && n.title.starts_with(EVENT_NOTICE_PREFIX))
                         })
                         .unwrap_or(false);
                     if Instant::now() >= until || !still_shown {

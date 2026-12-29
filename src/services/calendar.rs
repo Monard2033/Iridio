@@ -160,12 +160,20 @@ pub fn events_for_month(year: i32, month: u32) -> Vec<CalendarEvent> {
         return Vec::new();
     };
 
-    let events = snapshot_events();
+    let mut events = snapshot_events();
+    events.extend(crate::services::my_events::occurrences_between(first_day, last_day));
     filter_events_overlapping_range(&events, first_day, last_day)
 }
 
-/// Return all cached events occurring on `date`.
+/// Return all events occurring on `date`: Windows, .ics files and your own.
 pub fn events_for_day(date: NaiveDate) -> Vec<CalendarEvent> {
+    let mut events = snapshot_events();
+    events.extend(crate::services::my_events::occurrences_between(date, date));
+    filter_events_overlapping_range(&events, date, date)
+}
+
+/// Windows and .ics events on `date` (not your own ones).
+pub fn events_for_day_external(date: NaiveDate) -> Vec<CalendarEvent> {
     let events = snapshot_events();
     filter_events_overlapping_range(&events, date, date)
 }
