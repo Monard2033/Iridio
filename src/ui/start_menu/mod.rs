@@ -106,7 +106,7 @@ pub(super) const ALL_QUICK_ACTIONS: &[QuickActionSpec] = &[
         id: QuickActionId::OpenSettings,
         title: "Settings",
         short_hint: "Prefs",
-        keywords: "preferences config options notchmonard",
+        keywords: "preferences config options iridio",
         icon: IconId::Gear,
     },
     QuickActionSpec {
@@ -148,7 +148,7 @@ pub(super) const ALL_QUICK_ACTIONS: &[QuickActionSpec] = &[
         id: QuickActionId::ToggleIsland,
         title: "Toggle Island",
         short_hint: "Island",
-        keywords: "dynamic island notch show hide",
+        keywords: "dynamic island show hide",
         icon: IconId::Sparkles,
     },
     QuickActionSpec {
@@ -181,9 +181,9 @@ pub(super) const ALL_QUICK_ACTIONS: &[QuickActionSpec] = &[
     },
     QuickActionSpec {
         id: QuickActionId::QuitApp,
-        title: "Quit NotchMonard",
+        title: "Quit Iridio",
         short_hint: "Exit",
-        keywords: "exit close quit app notchmonard",
+        keywords: "exit close quit app iridio",
         icon: IconId::Close,
     },
     QuickActionSpec {
@@ -567,7 +567,7 @@ struct StartMenuInner {
     pub(super) files_building: Arc<AtomicBool>,
     pub(super) files_built_at: Option<Instant>,
 
-    /// Snippets / Prompt Vault loaded from `%APPDATA%\NotchMonard\snippets.json`.
+    /// Snippets / Prompt Vault loaded from `%APPDATA%\Iridio\snippets.json`.
     pub(super) snippets: Vec<Snippet>,
     /// Recent files shown on the home screen (refreshed every time the menu opens).
     pub(super) recent_items: Vec<recent::RecentItem>,
@@ -579,7 +579,7 @@ struct StartMenuInner {
     pub(super) power_armed: Option<(QuickActionId, Instant)>,
 }
 
-/// Sleek, minimal NotchMonard Mini Start & Quick Search Launcher rendered via Direct2D `LayeredSurface`.
+/// Sleek, minimal Iridio Mini Start & Quick Search Launcher rendered via Direct2D `LayeredSurface`.
 pub struct StartMenuWindow {
     inner: Rc<RefCell<StartMenuInner>>,
 }
@@ -598,8 +598,8 @@ impl StartMenuWindow {
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-                w!("NotchMonardStartMenuClass"),
-                w!("NotchMonard Start"),
+                w!("IridioStartMenuClass"),
+                w!("Iridio Start"),
                 WS_POPUP,
                 0,
                 0,
@@ -1807,7 +1807,7 @@ fn register_start_menu_class() -> windows::core::Result<()> {
             lpfnWndProc: Some(start_menu_wndproc),
             hInstance: hinstance.into(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: w!("NotchMonardStartMenuClass"),
+            lpszClassName: w!("IridioStartMenuClass"),
             ..Default::default()
         };
         let _ = RegisterClassExW(&wc);

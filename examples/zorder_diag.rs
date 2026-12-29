@@ -88,7 +88,7 @@ fn windows_above(target: HWND) -> Vec<String> {
 }
 
 fn main() {
-    let log_path = std::env::temp_dir().join("win11notch_diag.log");
+    let log_path = std::env::temp_dir().join("iridio_diag.log");
     let mut file = OpenOptions::new()
         .create(true)
         .write(true)
@@ -96,7 +96,7 @@ fn main() {
         .open(&log_path)
         .expect("open log");
 
-    let _ = writeln!(file, "=== Win11Notch Diagnostic Tracer started at {} ===", Local::now().format("%H:%M:%S%.3f"));
+    let _ = writeln!(file, "=== Iridio Diagnostic Tracer started at {} ===", Local::now().format("%H:%M:%S%.3f"));
     let _ = writeln!(file, "Log file: {}", log_path.display());
     println!("Logging to {}", log_path.display());
 
@@ -105,8 +105,8 @@ fn main() {
 
     // Run for up to 35 seconds (or until stopped) sampling every 15ms
     while start.elapsed() < Duration::from_secs(35) {
-        let island = unsafe { FindWindowW(w!("NotchMonard_IslandWindow"), PCWSTR::null()).unwrap_or_default() };
-        let taskbar = unsafe { FindWindowW(w!("NotchMonardTaskbarClass"), PCWSTR::null()).unwrap_or_default() };
+        let island = unsafe { FindWindowW(w!("Iridio_IslandWindow"), PCWSTR::null()).unwrap_or_default() };
+        let taskbar = unsafe { FindWindowW(w!("IridioTaskbarClass"), PCWSTR::null()).unwrap_or_default() };
         let fg = unsafe { GetForegroundWindow() };
 
         let isl_vis = !island.0.is_null() && unsafe { IsWindowVisible(island).as_bool() };

@@ -53,7 +53,7 @@ pub fn compute_snap_rect(layout: SnapLayout, work: (i32, i32, i32, i32)) -> (i32
     }
 }
 
-/// Snap the most recent valid non-NotchMonard normal window strictly inside the work area
+/// Snap the most recent valid non-Iridio normal window strictly inside the work area
 /// of `target_monitor_key` (or move it to the next monitor for `SnapLayout::NextMonitor`).
 /// Returns `true` if a window was found and repositioned.
 pub fn snap_target_window(layout: SnapLayout, target_monitor_key: i64) -> bool {
@@ -245,7 +245,7 @@ fn find_target_window(target_monitor_key: i64) -> Option<HWND> {
         let desktop = GetDesktopWindow();
         let shell = GetShellWindow();
 
-        // 1. Prefer current foreground window if it is a valid non-NotchMonard normal window.
+        // 1. Prefer current foreground window if it is a valid non-Iridio normal window.
         let fg = GetForegroundWindow();
         if is_valid_snap_window(fg, own_pid, desktop, shell) {
             return Some(fg);

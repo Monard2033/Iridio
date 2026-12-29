@@ -78,11 +78,11 @@ const WM_APP_FG_SWITCH: u32 = WM_APP + 201;
 const WM_MOUSEHWHEEL_MSG: u32 = 0x020E;
 
 fn diag_log(event: &str) {
-    let flag = std::env::temp_dir().join("win11notch_diag.flag");
+    let flag = std::env::temp_dir().join("iridio_diag.flag");
     if !flag.exists() {
         return;
     }
-    let log_path = std::env::temp_dir().join("win11notch_events.log");
+    let log_path = std::env::temp_dir().join("iridio_events.log");
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path) {
         let _ = writeln!(f, "[{}] {}", Local::now().format("%H:%M:%S%.3f"), event);
     }
@@ -170,7 +170,7 @@ fn ensure_window_class(hinstance: HINSTANCE) {
             lpfnWndProc: Some(island_wnd_proc),
             hInstance: hinstance,
             hCursor: cursor,
-            lpszClassName: w!("NotchMonard_IslandWindow"),
+            lpszClassName: w!("Iridio_IslandWindow"),
             ..Default::default()
         };
         let _ = RegisterClassExW(&wc);
@@ -578,8 +578,8 @@ pub(super) fn is_force_stealth(cfg: &AppConfig, fullscreen: bool, maximized: boo
 }
 
 /// `Hidden until hover` is a desktop-only policy: it applies only while the
-/// Win11Notch Taskbar module is disabled. In fullscreen/maximized apps it
-/// collapses the notch into the same mini stealth pill as the explicit
+/// Iridio Taskbar module is disabled. In fullscreen/maximized apps it
+/// collapses the island into the same mini stealth pill as the explicit
 /// fullscreen hiding switches, so it can never pop a full island over a game.
 #[inline]
 pub(super) fn hover_hide_active(cfg: &AppConfig) -> bool {
@@ -603,7 +603,7 @@ fn should_stealth_collapse(
     if hover_hide_active(cfg) {
         if fullscreen || maximized {
             // Same mini-pill representation as the fullscreen switches: the two
-            // options cooperate instead of fighting over the notch state.
+            // options cooperate instead of fighting over the island state.
             return true;
         }
         return !has_live_pill;
@@ -647,7 +647,7 @@ struct IslandInner {
     visible: bool,
     expanded: bool,
     pinned_open: bool,
-    /// Tab shown by this particular display's notch (independent per monitor).
+    /// Tab shown by this particular display's island (independent per monitor).
     local_tab: IslandTab,
     hover_open_timer: f32,
     hover_close_timer: f32,
@@ -663,7 +663,7 @@ struct IslandInner {
     /// Island body on screen `[x, y, w, h]` from the last frame.
     last_body_screen: [f32; 4],
     /// While set, the body rect is published as `settings_drop_origin` so the
-    /// Settings water-drop stays attached to the notch as the Island collapses.
+    /// Settings water-drop stays attached to the island as the Island collapses.
     drop_feed_until: Option<Instant>,
 
     // Local UI state for tabs
@@ -682,7 +682,7 @@ struct IslandInner {
     /// Wheel target the notifications list glides toward.
     notif_scroll_target: Option<f32>,
     /// Wheel accumulator for index-based lists (Files, Mixer, Downloads, ...):
-    /// touchpad micro-deltas add up to one row per full notch instead of
+    /// touchpad micro-deltas add up to one row per full island instead of
     /// one row per message.
     list_wheel_accum: f32,
     list_wheel_at: Option<Instant>,
@@ -745,7 +745,7 @@ struct IslandInner {
     perf_dt_sum_ms: f32,
 }
 
-/// Native Direct2D Dynamic Island / MacBook Notch floating overlay window.
+/// Native Direct2D Dynamic Island floating overlay window.
 pub struct IslandWindow {
     hwnd: HWND,
     inner: Rc<RefCell<IslandInner>>,
@@ -776,8 +776,8 @@ impl IslandWindow {
         let hwnd = unsafe {
             CreateWindowExW(
                 ex_style,
-                w!("NotchMonard_IslandWindow"),
-                w!("NotchMonard Dynamic Island"),
+                w!("Iridio_IslandWindow"),
+                w!("Iridio Dynamic Island"),
                 WS_POPUP,
                 0,
                 0,
@@ -1583,7 +1583,7 @@ impl IslandInner {
     }
 
     /// Return the first visible window above `self.hwnd` in Z-order whose screen rectangle
-    /// overlaps our Island/Notch bounds (ignoring our own Start Menu / Settings / Color Picker popups).
+    /// overlaps our Island bounds (ignoring our own Start Menu / Settings / Color Picker popups).
     fn first_occluding_upper_window(&self) -> Option<(HWND, String)> {
         let il = self.win_x;
         let it = self.win_y;
@@ -1613,10 +1613,10 @@ impl IslandInner {
                     };
                     if !matches!(
                         cls.as_str(),
-                        "NotchMonardStartMenuClass"
-                            | "NotchMonardSettingsClass"
-                            | "NotchMonard_ColorPickerOverlay"
-                            | "NotchMonard_GamerOverlay"
+                        "IridioStartMenuClass"
+                            | "IridioSettingsClass"
+                            | "Iridio_ColorPickerOverlay"
+                            | "Iridio_GamerOverlay"
                     ) {
                         return Some((cur, cls));
                     }
@@ -1668,8 +1668,8 @@ impl IslandInner {
         }
     }
 
-    /// Turns a raw wheel delta into whole list notches (+-120 or 0).
-    /// A mouse notch (|delta| >= 120) still moves one row immediately; precision
+    /// Turns a raw wheel delta into whole list ticks (+-120 or 0).
+    /// A mouse island (|delta| >= 120) still moves one row immediately; precision
     /// touchpad deltas (< 120) count half, so a 1cm swipe moves ~1-2 rows
     /// instead of 3-5. The remainder decays after a pause or a direction change.
     fn list_wheel_step(&mut self, delta: i16) -> i16 {
@@ -2257,7 +2257,7 @@ impl IslandInner {
         }
 
         // Strictly per-monitor blackout: hide ONLY THIS monitor's Island when THIS monitor
-        // runs a fullscreen 3D game (with "Disable Notch while gaming" ON) or a true fullscreen
+        // runs a fullscreen 3D game (with "Disable Island while gaming" ON) or a true fullscreen
         // video/app. Other monitors' Islands remain completely untouched and visible.
         if (cfg.disable_island_while_gaming && mon_st.gaming_fullscreen) || mon_st.fullscreen {
             if self.expanded {
@@ -2415,7 +2415,7 @@ impl IslandInner {
                 let m = (12.0 * dpi_scale).round() as i32;
                 (m, m, m)
             } else {
-                // Keep collapsed hover strictly inside the visible Notch/Island body
+                // Keep collapsed hover strictly inside the visible Island body
                 (0, (2.0 * dpi_scale).round() as i32, 0)
             };
             let left = self.win_x + self.body_local_x.round() as i32 - mx;
@@ -2509,7 +2509,7 @@ impl IslandInner {
             && cfg.taskbar_enabled
             && cfg.taskbar_position == TaskbarPosition::Top
         {
-            // Keep collapsed/utility Notch extending cleanly below the Top Bar
+            // Keep collapsed/utility Island extending cleanly below the Top Bar
             // inside the (bar_h + open zone) AppBar strip. Both terms are in
             // physical pixels, so the overhang stays identical on every DPI.
             let max_top_h = (cfg.taskbar_horizontal_height.clamp(35, 60) as f32 + 8.0) * dpi_scale;
@@ -2547,7 +2547,7 @@ impl IslandInner {
             .step_eps(dt, cfg.animation_speed, cfg.reduce_motion, 0.25, 1.5);
         let springs_moving = moved_o || moved_w || moved_h;
 
-        // Publish the live Notch width every animation frame so the Split Top
+        // Publish the live Island width every animation frame so the Split Top
         // Taskbar gap follows the spring smoothly instead of jumping in 18px steps.
         let uses_split_gap = cfg.taskbar_enabled
             && cfg.taskbar_position == TaskbarPosition::Top
@@ -2594,7 +2594,7 @@ impl IslandInner {
             self.local_dirty = true;
         }
 
-        // Smooth Spotify/NotchPixel rolling lyrics scroll spring
+        // Smooth Spotify-style rolling lyrics scroll spring
         if let Some((track_key, active_idx)) = lyric_sync {
             let target = active_idx as f32;
             if track_key != self.lyric_track_key
@@ -2725,7 +2725,7 @@ impl IslandInner {
         active_tab: IslandTab,
         stealth_hidden: bool,
     ) -> (f32, f32) {
-        let notch_extra_w = if cfg.shape == IslandShape::Notch {
+        let cutout_extra_w = if cfg.shape == IslandShape::Cutout {
             24.0
         } else {
             0.0
@@ -2733,7 +2733,7 @@ impl IslandInner {
 
         if self.expanded {
             let open_scale = (cfg.open_size_percent as f32 / 100.0).clamp(0.80, 2.00);
-            let base_w = 486.0 + notch_extra_w;
+            let base_w = 486.0 + cutout_extra_w;
             let base_h = match active_tab {
                 IslandTab::Files if self.show_qr => 252.0,
                 IslandTab::Scratchpad if self.notes_view_tasks => 300.0,
@@ -2757,9 +2757,9 @@ impl IslandInner {
             let (bw, bh) = if has_app_notif {
                 if self.notif_banner_hovered {
                     let hovered_w = 424.0;
-                    let target_w_px = (hovered_w + notch_extra_w) * size_scale * dpi_scale;
+                    let target_w_px = (hovered_w + cutout_extra_w) * size_scale * dpi_scale;
                     let side_inset_px = match cfg.shape {
-                        IslandShape::Notch => (13.0 + 8.0) * dpi_scale,
+                        IslandShape::Cutout => (13.0 + 8.0) * dpi_scale,
                         IslandShape::Island => 10.0 * dpi_scale,
                     };
                     let inner_w_px =
@@ -2817,9 +2817,9 @@ impl IslandInner {
                     RestingMode::MusicMini => (208.0, if top_docked { 38.0 } else { 32.0 }),
                 }
             };
-            let final_w = (bw + notch_extra_w) * size_scale;
+            let final_w = (bw + cutout_extra_w) * size_scale;
             let final_h = if top_docked && !has_app_notif {
-                // The resting notch must always read as slightly taller than the
+                // The resting island must always read as slightly taller than the
                 // top bar. Keep a DPI-independent 6-7px overhang below it.
                 let hh = cfg.taskbar_horizontal_height.clamp(35, 60) as f32;
                 (bh * size_scale).clamp(hh + 6.0, hh + 7.0)
@@ -2860,7 +2860,7 @@ impl IslandInner {
                 (Some(c), false, true) => Rc::clone(c),
                 _ => {
                     let mut fresh = RenderSnapshot::from_shared(&state_guard, my_key);
-                    // This display's notch keeps its own active tab.
+                    // This display's island keeps its own active tab.
                     fresh.active_tab = self.local_tab;
                     let fresh = Rc::new(fresh);
                     self.snap_cache = Some(Rc::clone(&fresh));
@@ -2919,7 +2919,7 @@ impl IslandInner {
             0.0
         } else {
             match cfg.shape {
-                IslandShape::Notch => 0.0,
+                IslandShape::Cutout => 0.0,
                 IslandShape::Island => 8.0 * dpi_scale,
             }
         };
@@ -2936,7 +2936,7 @@ impl IslandInner {
             mon.top
         } else {
             match cfg.shape {
-                IslandShape::Notch => mon.top,
+                IslandShape::Cutout => mon.top,
                 IslandShape::Island => {
                     mon.top + ((cfg.distance_from_top as f32 * dpi_scale).round() as i32)
                         - (pad_top.round() as i32)
@@ -3092,7 +3092,7 @@ impl IslandInner {
             if self.perf_last_log.elapsed().as_secs_f32() >= 1.0 && self.perf_frames > 0 {
                 let n = self.perf_frames as f32;
                 let msg = format!(
-                    "NotchMonard Island perf: {} frames/s | draw={:.2}ms | present={:.2}ms | interval={:.2}ms\n\0",
+                    "Iridio Island perf: {} frames/s | draw={:.2}ms | present={:.2}ms | interval={:.2}ms\n\0",
                     self.perf_frames,
                     self.perf_draw_sum_ms / n,
                     self.perf_present_sum_ms / n,
@@ -3330,7 +3330,7 @@ impl IslandInner {
     }
 
     /// Open Settings with the water-drop transition: collapse the Island and
-    /// publish its body rect so the drop drips from the notch.
+    /// publish its body rect so the drop drips from the island.
     fn open_settings_with_drop(&mut self) {
         if let Ok(mut s) = self.state.lock() {
             s.request_open_settings = true;
@@ -3454,12 +3454,12 @@ impl IslandInner {
                         // Proportional, capped, gliding scroll (see Clipboard below).
                         let max_s = self.notif_max_scroll_y.get();
                         if max_s > 0.5 && delta != 0 {
-                            let notches = (delta as f32 / 120.0).clamp(-1.0, 1.0);
+                            let ticks = (delta as f32 / 120.0).clamp(-1.0, 1.0);
                             let step = NOTIF_WHEEL_STEP_PX * dpi_scale;
                             let lead_cap = NOTIF_WHEEL_MAX_LEAD_PX * dpi_scale;
                             let dir = if reverse_scroll { 1.0 } else { -1.0 };
                             let base = self.notif_scroll_target.unwrap_or(self.notif_scroll_y);
-                            let next = (base + notches * dir * step)
+                            let next = (base + ticks * dir * step)
                                 .clamp(
                                     self.notif_scroll_y - lead_cap,
                                     self.notif_scroll_y + lead_cap,
@@ -3487,17 +3487,17 @@ impl IslandInner {
                     IslandTab::Clipboard => {
                         // Vertical pixel scroll. Precision touchpads emit dozens of small
                         // deltas per swipe, so the step is proportional to the delta (not
-                        // one fixed page per message), each message is capped at one notch,
+                        // one fixed page per message), each message is capped at one island,
                         // and the glide target may only lead the visible position by a
                         // bounded distance: a short 1cm swipe moves about one row.
                         let max_s = self.clip_max_scroll_y.get();
                         if max_s > 0.5 && delta != 0 {
-                            let notches = (delta as f32 / 120.0).clamp(-1.0, 1.0);
+                            let ticks = (delta as f32 / 120.0).clamp(-1.0, 1.0);
                             let step = CLIP_WHEEL_STEP_PX * dpi_scale;
                             let lead_cap = CLIP_WHEEL_MAX_LEAD_PX * dpi_scale;
                             let dir = if reverse_scroll { 1.0 } else { -1.0 };
                             let base = self.clip_scroll_target.unwrap_or(self.clip_scroll_y);
-                            let next = (base + notches * dir * step)
+                            let next = (base + ticks * dir * step)
                                 .clamp(self.clip_scroll_y - lead_cap, self.clip_scroll_y + lead_cap)
                                 .clamp(0.0, max_s);
                             if (next - base).abs() > 0.05 {
@@ -5001,8 +5001,8 @@ impl IslandInner {
             HitAction::ToggleShape => {
                 if let Ok(mut s) = self.state.lock() {
                     s.config.shape = match s.config.shape {
-                        IslandShape::Island => IslandShape::Notch,
-                        IslandShape::Notch => IslandShape::Island,
+                        IslandShape::Island => IslandShape::Cutout,
+                        IslandShape::Cutout => IslandShape::Island,
                     };
                     let lbl = s.config.shape.label();
                     let _ = s.config.save();
@@ -5492,7 +5492,7 @@ fn classify_wheel_zone(
     }
 }
 
-/// Clipboard wheel tuning (logical px): distance per full wheel notch and the
+/// Clipboard wheel tuning (logical px): distance per full wheel island and the
 /// furthest the glide target may run ahead of the visible scroll position.
 const CLIP_WHEEL_STEP_PX: f32 = 40.0;
 const NOTIF_WHEEL_STEP_PX: f32 = 48.0;
@@ -5808,7 +5808,7 @@ mod tests {
             &hover_cfg, false, false, false, false
         ));
         // Fullscreen state cooperates with hover hiding: either policy collapses
-        // the notch into the mini pill, so it never floats over a game.
+        // the island into the mini pill, so it never floats over a game.
         assert!(should_stealth_collapse(
             &hover_cfg, false, true, false, false
         ));

@@ -1,4 +1,4 @@
-# NotchMonard — idei de îmbunătățire (dec. 2026)
+# Iridio — idei de îmbunătățire (dec. 2026)
 
 Rezultatul analizei pe tot proiectul. Secțiunea 1 e deja implementată; restul sunt propuneri ordonate după valoare/efort.
 
@@ -7,7 +7,7 @@ Rezultatul analizei pe tot proiectul. Secțiunea 1 e deja implementată; restul 
 | Problemă | Cauza găsită | Ce s-a schimbat |
 |---|---|---|
 | Fereastra focusată sare pe prima poziție în taskbar | Lista venea direct din `EnumWindows`, care întoarce ordinea Z (fereastra activă e prima) | Ordine stabilă după momentul deschiderii; ferestrele aceleiași aplicații rămân grupate (`stable_order_apps`, cu test) |
-| AnyDesk se lipește de bară/notch | În modul „Replace Windows taskbar”, Explorer rescrie work area-ul cu banda taskbar-ului nativ ascuns (48 px logici = 60 px la 125%). Watchdog-ul tolera ±2 px, deci 60 față de 62 nu era detectat. Ferestrele maximizate *după* rezervare nu mai erau verificate, iar fereastra corectată o dată era exceptată pentru totdeauna | Orice intruziune în banda rezervată e tratată ca drift. Watchdog la 500 ms pentru ferestrele maximizate pe monitorul principal (oprit în fullscreen). Până la 3 reîncercări pentru aplicațiile care își pun singure rect-ul înapoi. Broadcast `WM_SETTINGCHANGE` limitat (max 1 la 5 s) pentru aplicațiile care țin work area-ul în cache. Eliminat `46px` hard-codat |
+| AnyDesk se lipește de bară/island | În modul „Replace Windows taskbar”, Explorer rescrie work area-ul cu banda taskbar-ului nativ ascuns (48 px logici = 60 px la 125%). Watchdog-ul tolera ±2 px, deci 60 față de 62 nu era detectat. Ferestrele maximizate *după* rezervare nu mai erau verificate, iar fereastra corectată o dată era exceptată pentru totdeauna | Orice intruziune în banda rezervată e tratată ca drift. Watchdog la 500 ms pentru ferestrele maximizate pe monitorul principal (oprit în fullscreen). Până la 3 reîncercări pentru aplicațiile care își pun singure rect-ul înapoi. Broadcast `WM_SETTINGCHANGE` limitat (max 1 la 5 s) pentru aplicațiile care țin work area-ul în cache. Eliminat `46px` hard-codat |
 | Nu se vede conexiunea la internet | Nu exista cod de rețea | Serviciu nou `services/network.rs`: Wi-Fi (SSID + semnal), Ethernet, celular, Internet da/nu, IPv4. Iconiță în taskbar (arce Wi-Fi după semnal, topologie pentru cablu, punct portocaliu = „fără Internet”). Click: lista de rețele Windows; click dreapta: setările de rețea |
 | Settings în 3 locuri + „Detach” inutil | — | Scoase rotița și butonul Detach din zona ceasului. Drag-ul de pe grip detașează; **click dreapta pe grip** schimbă marginea. Settings rămâne în header-ul Island, tray, Alt+Shift+S și căutarea din Start |
 | Start: dubluri, fără iconițe reale | Lista Quick Actions dubla Island-ul; plăcile afișau monograme („NO”, „TE”) | Iconițe reale ale aplicațiilor. Bandă „glance” cu CPU/RAM/Disc/Uptime (click → Task Manager). „Recent files” (Recent-ul shell-ului, cu iconițe și vechime). Footer: All apps + Lock / Sleep / Restart / Shut down (Restart și Shut down cer al doilea click în 3.5 s). Toate acțiunile vechi rămân în căutare |
@@ -16,7 +16,7 @@ Rezultatul analizei pe tot proiectul. Secțiunea 1 e deja implementată; restul 
 
 ## 1b. Implementat în runda a doua (verificat vizual în aplicație)
 
-- **Scroll proporțional în toate listele** (Files, Downloads, Mixer, Processes/Ports, Agents, VPN). Un notch de mouse înseamnă tot un rând. Pe touchpad deltele mici se acumulează la jumătate de viteză, așa că un swipe de 1 cm mută 1–2 rânduri.
+- **Scroll proporțional în toate listele** (Files, Downloads, Mixer, Processes/Ports, Agents, VPN). Un island de mouse înseamnă tot un rând. Pe touchpad deltele mici se acumulează la jumătate de viteză, așa că un swipe de 1 cm mută 1–2 rânduri.
 - **Clipboard, click dreapta pe card**: Copy · Pin/Unpin · **Extract text (OCR)** pentru imagini · Open file location pentru fișiere · **Delete from history**.
   - OCR-ul folosește motorul local din Windows (`Windows.Media.Ocr`) și păstrează rândurile.
   - Textul extras devine elementul activ din clipboard.
@@ -29,7 +29,7 @@ Rezultatul analizei pe tot proiectul. Secțiunea 1 e deja implementată; restul 
   - „bluetooth”, „wifi”, „display”, „sunet”… → pagina potrivită din Setările Windows (25 de pagini).
   - Căutarea pe web e mereu ultima opțiune; `?ceva` o pune prima.
 - **Start**: iconițele fișierelor recente arată tipul fișierului, fără săgeata de shortcut. Iconița de Power desenată corect.
-- **Skill-ul de build** a fost copiat în `.claude/skills/win11notch-build-run/`. Am corectat flag-ul de smoke test (`--smoke-test 1500`; vechiul `--smoke-test-ms` pornea o instanță normală care nu se mai oprea).
+- **Skill-ul de build** a fost copiat în `.claude/skills/iridio-build-run/`. Am corectat flag-ul de smoke test (`--smoke-test 1500`; vechiul `--smoke-test-ms` pornea o instanță normală care nu se mai oprea).
 
 ## 1c. Implementat în runda a treia (verificat vizual în aplicație)
 
@@ -37,9 +37,9 @@ Rezultatul analizei pe tot proiectul. Secțiunea 1 e deja implementată; restul 
   - Wi-Fi: al doilea click pe iconiță închide fereastra Windows de rețele. Un click oriunde altundeva pe bară o închide și el. Fereastra nu se mai redeschide.
   - Ceas, notificări, CPU/RAM, volum și media: al doilea click închide Island-ul dacă tab-ul respectiv e deja deschis.
   - Click dreapta pe ceas (Notification Center) și pe Start (Start-ul Windows): un al doilea click le închide.
-  - Cauza: bara are `WS_EX_NOACTIVATE`, deci click-urile pe ea nu iau focusul de la fereastra Windows, care se închide doar când pierde focusul. Acum NotchMonard ține minte ce a deschis și redă focusul ferestrei active dinainte (sau desktopului). Merge și cu o aplicație pe tot ecranul.
+  - Cauza: bara are `WS_EX_NOACTIVATE`, deci click-urile pe ea nu iau focusul de la fereastra Windows, care se închide doar când pierde focusul. Acum Iridio ține minte ce a deschis și redă focusul ferestrei active dinainte (sau desktopului). Merge și cu o aplicație pe tot ecranul.
 - **Iconița Wi-Fi e mai mică**, aceeași dimensiune ca volumul.
-- **Live Activities în notch-ul strâns:**
+- **Live Activities în island-ul strâns:**
   - **descărcare în curs**: numele fișierului, mărimea, viteza live (de ex. „8.0 MB · 1.2 MB/s”) și o bară animată. Click deschide tab-ul Downloads;
   - **puncte de confidențialitate**, ca pe iPhone: verde = camera e folosită, portocaliu = microfonul e folosit (din registrul `CapabilityAccessManager`, la 2 s);
   - **baterie**: „Charging” la conectarea încărcătorului, „On battery” la deconectare, avertisment la 20% și 10%.
@@ -53,7 +53,7 @@ Rezultatul analizei pe tot proiectul. Secțiunea 1 e deja implementată; restul 
 - **Iconițe reale** în toate rezultatele căutării din Start.
 ## 1d. Runda a patra: Background Apps și notificări
 
-- **Background Apps deschide fereastra originală a aplicației.** Înainte, NotchMonard făcea vizibile cu forța ferestre ascunse ale aplicației: helper-ul Qt al Viber, fereastra WPF a Volumey (de aici fereastra albă). La Telegram focusa fereastra ascunsă de aplicația însăși (DWM-cloaked), deci nu se întâmpla nimic. Acum:
+- **Background Apps deschide fereastra originală a aplicației.** Înainte, Iridio făcea vizibile cu forța ferestre ascunse ale aplicației: helper-ul Qt al Viber, fereastra WPF a Volumey (de aici fereastra albă). La Telegram focusa fereastra ascunsă de aplicația însăși (DWM-cloaked), deci nu se întâmpla nimic. Acum:
   1. dacă aplicația are o fereastră reală vizibilă sau minimizată (cu titlu, nu e cloaked, nu e dialog), o aduce în față;
   2. altfel, repornește aplicația, cum face Start-ul: aplicațiile cu o singură instanță (Telegram, Viber, Discord, Steam) își arată singure fereastra. Aplicațiile din Store (Volumey) sunt pornite prin AppUserModelID;
   3. panoul se închide după ce ai ales o aplicație.
@@ -68,9 +68,9 @@ Rezultatul analizei pe tot proiectul. Secțiunea 1 e deja implementată; restul 
 - ~~**Start menu-ul nu e DPI-aware.** Scalează după înălțimea monitorului / 1080 și nu tratează `WM_DPICHANGED`.~~ ✅ *(scaling pe DPI real per monitor + `WM_DPICHANGED`)*
 - **Fișierele `.bak_*` din `src/`.** Pot fi șterse după ce confirmi că modificările sunt bune. *(păstrate local; ignorate în `.gitignore`)*
 
-## 3. Idei noi: Island / Notch
+## 3. Idei noi: Island
 
-1. **Live Activities în notch-ul strâns**, ca pe iPhone:
+1. **Live Activities în island-ul strâns**, ca pe iPhone:
    - ~~progresul download-urilor;~~ ✅
    - ~~timer/pomodoro;~~ ✅
    - ~~„meeting în 5 min” din calendar;~~ ✅ *(`services/calendar.rs`: WinRT `AppointmentStore` + `*.ics`)*
@@ -83,10 +83,10 @@ Rezultatul analizei pe tot proiectul. Secțiunea 1 e deja implementată; restul 
    - ~~OCR pe imagini (`Windows.Media.Ocr`, local): copiezi un screenshot și primești textul;~~ ✅
    - ~~detectare automată de link / culoare / email cu acțiuni rapide.~~ ✅ *(+ JSON, Base64, URL-encoded, Unix timestamp, path flip)*
 3. ~~**Curățarea orbitei.** Settings, Mute Mic și Color Picker apar de 2–3 ori. Pot fi înlocuite cu:~~ ✅
-   - ~~**Focus / Do Not Disturb**: oprește toast-urile și pune statusul;~~ ✅ *(toggle în Tools + icon DND subtil în notch)*
+   - ~~**Focus / Do Not Disturb**: oprește toast-urile și pune statusul;~~ ✅ *(toggle în Tools + icon DND subtil în island)*
    - ~~**Screen recorder**: `Win+Alt+R` / Snipping Tool video;~~ ✅
    - ~~**Hotspot mobil** (on/off).~~ ✅
-4. ~~**Drop zone pe notch.** Tragi un fișier pe notch: se deschide shelf-ul, cu opțiunile „Trimite pe telefon” / „Copiază calea” / „Arhivează”.~~ ✅ *(butoane rapide per fișier în shelf: QR Share, Copy path, Zip `.zip`)*
+4. ~~**Drop zone pe island.** Tragi un fișier pe island: se deschide shelf-ul, cu opțiunile „Trimite pe telefon” / „Copiază calea” / „Arhivează”.~~ ✅ *(butoane rapide per fișier în shelf: QR Share, Copy path, Zip `.zip`)*
 
 ## 4. Idei noi: Taskbar
 
@@ -119,7 +119,7 @@ Rezultatul analizei pe tot proiectul. Secțiunea 1 e deja implementată; restul 
 2. ~~Aplică scroll-ul proporțional și în celelalte liste (secțiunea 2, primul punct).~~ ✅
 3. ~~Implementează gruparea cu badge + hover list (secțiunea 4.1) și ștergerea per element din Clipboard.~~ ✅
 
-Build nou: `target\next\release\Win11Notch.exe`. Instanța care rulează acum blochează `target\release`.
+Build nou: `target\next\release\Iridio.exe`. Instanța care rulează acum blochează `target\release`.
 
 ## 7. Planuri de implementare (Roadmap)
 
@@ -140,9 +140,9 @@ Build nou: `target\next\release\Win11Notch.exe`. Instanța care rulează acum bl
    - evidențiere automată pentru porturile de dev (`3000`, `5173`, `8000`, `8080`, etc.) cu badge `DEV`;
    - **Open `http://localhost:<port>`** + **Kill PID** (cu protecție pentru `node.exe` și procese critice).
 3. ~~**Snippet / Prompt Vault (`services/snippets.rs`, Island `Notes | Snippets`, Start `::`):**~~ ✅
-   - stocare persistentă `%APPDATA%\NotchMonard\snippets.json`, căutare rapidă `::` în Start și **+ From Clip** / copy / delete în Island.
+   - stocare persistentă `%APPDATA%\Iridio\snippets.json`, căutare rapidă `::` în Start și **+ From Clip** / copy / delete în Island.
 4. ~~**Window Snap Layouts Bar (`services/window_snap.rs`, Island `Tools`):**~~ ✅
-   - aranjare rapidă a ferestrei active (`Left`, `Right`, `Center`, `Max`, `Next ↦`) strict pe `work_rect`-ul monitorului unde se află notch-ul.
+   - aranjare rapidă a ferestrei active (`Left`, `Right`, `Center`, `Max`, `Next ↦`) strict pe `work_rect`-ul monitorului unde se află island-ul.
 5. ~~**Clipboard Smart Developer Transforms (`services/clipboard_smart.rs`, Island `Clipboard`):**~~ ✅
    - detecție automată și transformări rapide pentru `URL`, `Email`, `Hex Color` (RGB/HSL), `JSON` (Pretty/Minify), `Base64` (Decode), `URL-encoded`, `Unix timestamp` → dată și `File path` (`\` ↔ `/`).
 6. ~~**20-20-20 Eye-Care & Daily Focus Stats (`services/timer.rs`, Island `Timer` + Live Activity):**~~ ✅

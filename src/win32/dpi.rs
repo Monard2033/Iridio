@@ -819,7 +819,7 @@ fn process_exe_name_for_pid(pid: u32) -> String {
 
 /// Returns `true` if the window class or executable belongs to a known non-game desktop
 /// application (IDEs like Antigravity/VS Code, browsers, chat clients, terminals, media
-/// players, productivity tools) so `Disable Notch while gaming` never hides the Island on them.
+/// players, productivity tools) so `Disable Island while gaming` never hides the Island on them.
 fn is_non_game_desktop_app(class_name: &str, exe_name: &str) -> bool {
     let cls_non_game = matches!(
         class_name,

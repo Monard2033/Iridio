@@ -1,17 +1,17 @@
-## Win11Notch v0.8.4
+## Iridio v0.8.5
 
-Fast, ultra-low-RAM native **Windows 11 Dynamic Island / MacBook Notch**, **Detachable & Top-Bar-Dockable Taskbar**, and **Desktop Utility Suite** built in pure Rust + Win32 + Direct2D/DirectWrite.
+Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**, **Detachable & Top-Bar-Dockable Taskbar**, **Live Wallpapers** and **Desktop Utility Suite** built in pure Rust + Win32 + Direct2D/DirectWrite.
 
 > **Zero external dependencies:** No Rust toolchain, no .NET, no Electron, no WebView2, and statically linked CRT (`+crt-static`) — works out of the box on any Windows 10/11 x64 PC.
 
 ---
 
-### What's New in v0.8.4
+### What's New in v0.8.5
 
-Fourteen changes since v0.7.0, one version step each (the patch number rolls over after 9):
+Fifteen changes since v0.7.0, one version step each (the patch number rolls over after 9):
 
 - **0.7.1 · Fix:** clicked agent, call and notification windows come to the front.
-- **0.7.2 · Manual alarms** in the notch Timer tab.
+- **0.7.2 · Manual alarms** in the island Timer tab.
 - **0.7.3 · Fix:** the theme tile shows the mode a tap switches to.
 - **0.7.4 · Fix:** the external DDC/CI brightness slider stays listed; adds `tools/ddc.ps1`.
 - **0.7.5 · Fix:** one visible size for taskbar tray icons and text.
@@ -21,13 +21,14 @@ Fourteen changes since v0.7.0, one version step each (the patch number rolls ove
 
 The last five ship together in one commit:
 
-- **0.7.9 · Live wallpaper (`src/ui/wallpaper.rs`):** built-in animated scenes (Aurora, Waves, Starfield, Bokeh) behind the desktop icons, in the theme colours, at 10/15/24 fps. Pauses when windows cover the desktop, in fullscreen/presentation and on battery. Needs the new app manifest (`assets/Win11Notch.manifest`) to show behind the icons on Windows 11 24H2+.
+- **0.7.9 · Live wallpaper (`src/ui/wallpaper.rs`):** built-in animated scenes (Aurora, Waves, Starfield, Bokeh) behind the desktop icons, in the theme colours, at 10/15/24 fps. Pauses when windows cover the desktop, in fullscreen/presentation and on battery. Needs the new app manifest (`assets/Iridio.manifest`) to show behind the icons on Windows 11 24H2+.
 - **0.8.0 · Taskbar window previews (`src/ui/taskbar/preview.rs`):** a separate popup with live DWM thumbnails of each window; stays open while the pointer moves from the icon onto it; click to focus, X or middle-click to close.
 - **0.8.1 · Themed menus (`src/ui/menu.rs`):** every right-click menu (jump lists, tray, clipboard, network, keyboard language) is drawn by the app in the current theme, with submenus and keyboard navigation, and stays above the Island.
 - **0.8.2 · Colour themes:** 12 new themes (Ember, Glacier, Velvet Night, City Lights, Deep Pine, Mulberry, Aged Vellum, Neon Grid, Deep Tide, Snowy Drift, Obsidian, True Glass), each with a light and dark variant and a matching live-wallpaper scene.
 - **0.8.3 · Sound output picker in the Music tab:** a compact in-tab selector that grows up from the output button and lists the other outputs.
 - **Fix:** click-through full-screen overlays (screen-border glows, recording frames) no longer count as fullscreen and no longer hide the bar.
 - **0.8.4 · Fix:** the taskbar window preview no longer reopens and pulses after it auto-hides; it opens only while the cursor is on the app button.
+- **0.8.5 · New name: Iridio.** The app, binary (`Iridio.exe`), installer, data folder (`%APPDATA%\Iridio`), autostart entry and CI artifacts now use the Iridio name; the cutout shape option is now called *Cutout*. On first start Iridio moves the data, settings, autostart and AI-agent hooks saved under the previous name, and the installer removes the previous install.
 
 ### Previous Highlights (v0.7.0)
 
@@ -48,12 +49,12 @@ The last five ship together in one commit:
 ### Previous Highlights (v0.6.0)
 
 - **Live Call Pill & Notifications Call Strip (`src/services/privacy.rs`, `src/ui/island/`):**
-  - Known calling apps (Telegram, Viber, Teams, Skype, WhatsApp, Discord, Zoom, etc.) actively capturing the microphone now display a live call pill with elapsed duration in the collapsed notch.
+  - Known calling apps (Telegram, Viber, Teams, Skype, WhatsApp, Discord, Zoom, etc.) actively capturing the microphone now display a live call pill with elapsed duration in the collapsed island.
   - The pill names the peer from the call window's title (e.g. `"Telegram · Victor Starshiy"`); clicking brings that call window forward (falling back to the app's main window or relaunching it), and hovering opens the Island on the **Notifications** tab.
   - Added a live-call strip with a **Show** button on the **Notifications** tab.
-  - Reads microphone capture directly from live WASAPI capture sessions (also feeding privacy dots) since `CapabilityAccessManager` can stop updating, and persists call start times in `%APPDATA%\NotchMonard\capture_seen.json` (keyed by exe and PID) so restarts no longer reset call duration.
+  - Reads microphone capture directly from live WASAPI capture sessions (also feeding privacy dots) since `CapabilityAccessManager` can stop updating, and persists call start times in `%APPDATA%\Iridio\capture_seen.json` (keyed by exe and PID) so restarts no longer reset call duration.
 - **Persistent Files Shelf (`src/services/files_shelf.rs`):**
-  - Parked file paths now persist across restarts and reinstalls in `%APPDATA%\NotchMonard\files_shelf.json` (missing paths are automatically dropped on load).
+  - Parked file paths now persist across restarts and reinstalls in `%APPDATA%\Iridio\files_shelf.json` (missing paths are automatically dropped on load).
 - **Stop DDC/CI Brightness Polling (`src/services/brightness.rs`):**
   - DDC/CI monitors are no longer polled every 3.6s (I2C reads repeatedly closed the monitor's own OSD menu). Brightness is now re-read at startup, on display topology changes, and when the Island opens.
 
@@ -67,7 +68,7 @@ The last five ship together in one commit:
   - Added progressive candidate cleanup (`strip_featuring`, `strip_all_parentheticals`, `primary_artist`) for remixes/multi-artist tracks and strict `artist_matches_result()` filtering to prevent wrong-artist lyrics.
 - **Light/Dark Slider Contrast & Scaling Fixes (`src/ui/island/tabs_primary.rs`, `src/ui/taskbar/`, `src/ui/settings/`):**
   - Fixed vertical Brightness/Volume slider text & icon contrast on Light and Dark themes based on actual fill height (`fill_h`).
-  - Exact work area reservation on every display, DPI-only Settings scaling, resting Notch clock scaling with taskbar height, and refined tray icon sizing (`TRAY_ICON_FRACTION = 0.40`).
+  - Exact work area reservation on every display, DPI-only Settings scaling, resting Island clock scaling with taskbar height, and refined tray icon sizing (`TRAY_ICON_FRACTION = 0.40`).
 
 ### Previous Highlights (v0.5.3)
 
@@ -75,7 +76,7 @@ The last five ship together in one commit:
   - Right-clicking taskbar apps now opens native Windows Jump Lists (recent files, app tasks, and pinned items).
   - System tray glyphs are rendered natively with uniform icon sizing across DPI scales.
 - **Unified Light / Dark Theme & Per-Surface Variants:**
-  - Added single **Taskbar & Notch theme** (`System` / `Dark` / `Light`) applying across Taskbar, Notch/Island, and Start, with dedicated dark and light variants for every surface (`Glass`, `Graphite`, `Rose`, `Sakura`, `Frost`, `Pure White`, etc.).
+  - Added single **Taskbar & Island theme** (`System` / `Dark` / `Light`) applying across Taskbar, Island, and Start, with dedicated dark and light variants for every surface (`Glass`, `Graphite`, `Rose`, `Sakura`, `Frost`, `Pure White`, etc.).
   - Smooth water-drop opening animation for Settings.
 - **Taskbar Status, Network & Flyout Toggles:**
   - Added right-zone network status (Wi-Fi/Ethernet), laptop battery & charging indicator, and clickable active keyboard layout indicator (`ENG`/`RON`/`RUS`) with layout switcher menu.
@@ -90,12 +91,12 @@ The last five ship together in one commit:
   - During fullscreen games, tick rate automatically drops to **30Hz**, hidden Island rendering is skipped, foreground window checks are signature-cached, and heavy background pollers (Taskbar enumeration, System Monitor, SMTC, WASAPI) are gated.
 - **Multi-Monitor Dedupe & Display Watchdog:**
   - Added per-monitor Island/Taskbar deduplication, preserved `MonitorTarget` bindings across temporary display disconnects, and a 2-second physical monitor watchdog to prevent overlapping Island instances after GPU driver resets or reconnects.
-- **"Disable Notch while gaming" (`Settings → Gaming`, ON by default):**
+- **"Disable Island while gaming" (`Settings → Gaming`, ON by default):**
   - Automatically hides the Island completely during fullscreen games (preventing accidental hover-open in FPS/mouse games) and restores it cleanly when exiting.
 - **Instant Logon Startup (`src/services/quick_tools.rs`):**
   - Switched `Run at startup` to a zero-delay Windows Task Scheduler `LogonTrigger` (`Delay=PT0S`, `Priority=5`), eliminating Explorer's ~10s `CurrentVersion\Run` startup delay.
 - **Popup-Safe Fullscreen Stealth (`src/win32/dpi.rs`):**
-  - Context menus, emoji reaction bars, dropdowns, and owned modal dialogs inside fullscreen/maximized apps (e.g. Telegram Desktop right-click menus) now resolve the underlying parent window via `GW_OWNER` / `GA_ROOTOWNER` and Z-order traversal so the Notch stays in stealth mode.
+  - Context menus, emoji reaction bars, dropdowns, and owned modal dialogs inside fullscreen/maximized apps (e.g. Telegram Desktop right-click menus) now resolve the underlying parent window via `GW_OWNER` / `GA_ROOTOWNER` and Z-order traversal so the Island stays in stealth mode.
 - **AI Agents Tab Spotlight & Workspace Click-to-Focus (`src/ui/island/tabs_secondary.rs`, `src/services/wpn_activate.rs`):**
   - Replaced the large `Hook :47824` card with a compact header `Hooks` pill and spotlighted the active Agentic App in a full-width Hero Card showing app name, status, current event/action, and workspace details.
   - Clicking any agent card, session row, or `Agent` toast banner focuses the matching app window (including workspace folder matching, e.g. `Tiziana` vs `Default Project`).
@@ -118,7 +119,7 @@ The last five ship together in one commit:
 
 ### Previous Highlights (v0.3.6)
 
-- **240Hz High-Refresh Motion Tiers:** Added **Motion** cadence tiers (`Fluid` up to 240Hz, `Balanced` 60/120Hz, `Battery Saver` 30fps) powered by `CreateWaitableTimerExW` (`HIGH_RESOLUTION`) + DWM `DwmFlush` cadence pacing for buttery-smooth notch animations on 120Hz–280Hz monitors.
+- **240Hz High-Refresh Motion Tiers:** Added **Motion** cadence tiers (`Fluid` up to 240Hz, `Balanced` 60/120Hz, `Battery Saver` 30fps) powered by `CreateWaitableTimerExW` (`HIGH_RESOLUTION`) + DWM `DwmFlush` cadence pacing for buttery-smooth island animations on 120Hz–280Hz monitors.
 - **Music Card Refresh, 7 Progress Bar Styles & Rolling Lyrics:**
   - Added **Album Colours** aurora background mode alongside **Plain** surface, **YouTube** red progress bar with neutral grey position thumb (set as default, plus `Wave`, `Pixels`, `Comet`, `Song shape`, `Simple`, and `Hearts` — with `Wave` NaN geometry fix), and **Show song title in closed island** toggle (respecting fullscreen stealth).
   - Live SMTC `LastUpdatedTime` timeline extrapolation + **LRCLIB** YouTube title cleanup + containerless **Spotify-style smooth rolling lyrics** with active-line radial glow and `0.08s` lead sync.
@@ -129,18 +130,18 @@ The last five ship together in one commit:
   - Added **`All` / `Text` / `Images` / `Files`** filter pills, **`Cards`** (3 large horizontal preview cards with color-coded headers, wrapped text, large `240×150` image thumbnails, file badges, and relative age) and **`Compact list`** (2×3 compact tile grid) switchable via the top-right toggle or **Settings → Panels & Utilities**.
   - Clicking any item immediately copies it (including `CF_HDROP` file list support) and promotes it to the active `#1` (`Now` / `Ready`) slot for instant pasting.
 - **Fullscreen Stealth & Priority Polish:**
-  - Strict `hide_in_fullscreen` stealth collapse eliminates idle-pet flashes when closing the island over fullscreen/maximized apps, removes the `top: 0` border seam on open notch strokes, and prioritizes **Playing Media** above routine `Antigravity · running` status in the closed island (reserving interruption for urgent `needs_attention` / `error` prompts).
+  - Strict `hide_in_fullscreen` stealth collapse eliminates idle-pet flashes when closing the island over fullscreen/maximized apps, removes the `top: 0` border seam on open island strokes, and prioritizes **Playing Media** above routine `Antigravity · running` status in the closed island (reserving interruption for urgent `needs_attention` / `error` prompts).
 
 ### Previous Highlights (v0.3.0)
 
-- **Official Windows Installer (`Win11Notch-0.3.0-Setup.exe`):** Inno Setup 6.7 installer targeting `C:\Program Files\Win11Notch\`, bundling all custom SIL-OFL font files (`Geist`, `Inter`, `Manrope`, `Noto Sans`, `Nunito`, `Roboto`), icons, documentation (`README.md`, `LICENSE`, `PRIVACY.md`, `SECURITY.md`), optional autostart, and graceful upgrade/uninstall hooks.
+- **Official Windows Installer (`Iridio-0.3.0-Setup.exe`):** Inno Setup 6.7 installer targeting `C:\Program Files\Iridio\`, bundling all custom SIL-OFL font files (`Geist`, `Inter`, `Manrope`, `Noto Sans`, `Nunito`, `Roboto`), icons, documentation (`README.md`, `LICENSE`, `PRIVACY.md`, `SECURITY.md`), optional autostart, and graceful upgrade/uninstall hooks.
 - **Unified 240Hz Scrollable Settings UI:** Scroll seamlessly through all 11 Settings sections with bold cross-section dividers, draggable scrollbar, bidirectional sidebar highlighting, animated section gliding, viewport culling, and `D2D1_PRESENT_OPTIONS_IMMEDIATELY` + 4ms smooth scrolling for 240Hz displays.
-- **Event-Driven Top Bar Z-Order Guard & Clean TOP Replacement:** Switched Island topmost recovery to pure Win32 `SetWinEventHook` events (0% idle CPU, immune to Explorer/taskbar reorder races) and eliminated work-area bounce/double-stacking when replacing a top-docked native Windows taskbar, reserving `bar_h + 10px` cleanly for Top Bar + protruding Notch.
+- **Event-Driven Top Bar Z-Order Guard & Clean TOP Replacement:** Switched Island topmost recovery to pure Win32 `SetWinEventHook` events (0% idle CPU, immune to Explorer/taskbar reorder races) and eliminated work-area bounce/double-stacking when replacing a top-docked native Windows taskbar, reserving `bar_h + 10px` cleanly for Top Bar + protruding Island.
 - **Crisp Unclipped Taskbar App Icons:** Unified `HICON` decoding using true `GetObjectW` bitmap dimensions (with mask/monochrome support and bilinear downsampling above 96px), removed rounded-corner icon clipping, aligned square app slots, and switched D2D bitmap cache keys to content hashing.
 - **Custom Dock Sizing (`35–100 px`) & Stacked Top Clock:** Added **Horizontal dock height** (`35–100 px`, default `50 px`) and **Vertical dock width** (`36–100 px`, default `60 px`) sliders in **Settings → Taskbar**, plus 2-row Time/Date pill (`+30%` larger typography) and width-fitted Metrics/Media pills.
 - **Fullscreen / Maximized Stealth Pill Override (Detached vs Attached):** Split into separate **Detached taskbar** and **Attached top bar** toggles; when enabled over fullscreen or maximized apps (including maximized Settings), the Island collapses into the unobtrusive mini black top capsule (`88×5 px`) instead of blocking tabs or disappearing completely.
-- **Graceful Taskbar & Work-Area Recovery (`--quit` / `--restore-taskbar`):** Named session quit event (`Local\NotchMonardQuitEvent`) and console control handler guarantee native Windows taskbar + work area restoration on clean exits, upgrades, uninstalls, and build restarts.
-- **SignPath Code Signing & Opt-In `uiAccess` Manifest:** Added `PRIVACY.md`, `SECURITY.md`, Code Signing Policy in `README.md`, and `--features uiaccess` / `WIN11NOTCH_UIACCESS=1` manifest support.
+- **Graceful Taskbar & Work-Area Recovery (`--quit` / `--restore-taskbar`):** Named session quit event (`Local\IridioQuitEvent`) and console control handler guarantee native Windows taskbar + work area restoration on clean exits, upgrades, uninstalls, and build restarts.
+- **SignPath Code Signing & Opt-In `uiAccess` Manifest:** Added `PRIVACY.md`, `SECURITY.md`, Code Signing Policy in `README.md`, and `--features uiaccess` / `IRIDIO_UIACCESS=1` manifest support.
 
 ### Previous Highlights (v0.2.2)
 
@@ -148,26 +149,26 @@ The last five ship together in one commit:
 
 ### Previous Highlights (v0.2.1)
 
-- **Taskbar `Island` vs `Notch` Styles:** Implemented distinct **Island** and **Notch** rendering across Top, Bottom, Left, and Right docked bars, Custom Only lock state, and `Win11Notch` branding.
+- **Taskbar `Island` vs `Island` Styles:** Implemented distinct **Island** and **Island** rendering across Top, Bottom, Left, and Right docked bars, Custom Only lock state, and `Iridio` branding.
 
 ### Previous Highlights (v0.2.0)
 
-- **Notification Border Accent & Maximal App Support:** Incoming Windows app notifications (WinRT `UserNotificationListener` + universal UI Automation fallback) light up the Notch border with a crisp `2px solid` color sampled from the app's icon, plus per-app Allow/Exclude filters in **Settings → Panels → Notification App Filters**.
-- **Proportional Music Card & Stage Visualizer:** Expanded Notch (`100%–200%` in `10%` steps) scales content proportionally with `1:1` center-cropped (`cover`) album/video art, artwork-accented typography & source chip, dense NotchPixel-style waveform scrubber, **LRCLIB** synced lyrics, a 48-bar mirrored **Stage** visualizer with real `IAudioMeterInformation` master audio peak reactivity, and a compact centered volume slider.
+- **Notification Border Accent & Maximal App Support:** Incoming Windows app notifications (WinRT `UserNotificationListener` + universal UI Automation fallback) light up the Island border with a crisp `2px solid` color sampled from the app's icon, plus per-app Allow/Exclude filters in **Settings → Panels → Notification App Filters**.
+- **Proportional Music Card & Stage Visualizer:** Expanded Island (`100%–200%` in `10%` steps) scales content proportionally with `1:1` center-cropped (`cover`) album/video art, artwork-accented typography & source chip, dense pixel-style waveform scrubber, **LRCLIB** synced lyrics, a 48-bar mirrored **Stage** visualizer with real `IAudioMeterInformation` master audio peak reactivity, and a compact centered volume slider.
 - **Samsung One UI 7 Style Controls Tab:** Redesigned Controls panel with two tall vertical pills (`CPU %` and interactive vertical `Master Volume`), a `2×3` colored badge tile grid, and a `Battery | Balanced | Performance` Windows power-plan strip.
-- **Run at Startup & 3-State Settings Theme (`System` / `Dark` / `Light`):** Native Windows Registry `HKCU\...\Run\Win11Notch` startup integration, crisp White/Light Settings theme following Windows system theme or manual override, plus `+30%` larger Orbit buttons and prominent **Enable Notch** & **Hidden until hover** controls.
+- **Run at Startup & 3-State Settings Theme (`System` / `Dark` / `Light`):** Native Windows Registry `HKCU\...\Run\Iridio` startup integration, crisp White/Light Settings theme following Windows system theme or manual override, plus `+30%` larger Orbit buttons and prominent **Enable Island** & **Hidden until hover** controls.
 
-- **Orbit Button Soft Tooltips:** Hovering over the orbiting Quick Access buttons around the Notch now smoothly fades in action tooltips after a 40ms delay.
+- **Orbit Button Soft Tooltips:** Hovering over the orbiting Quick Access buttons around the Island now smoothly fades in action tooltips after a 40ms delay.
 - **100-Item Text & Image Clipboard History:** Clipboard shelf now stores up to 100 entries including both text and bitmap images (`CF_DIB` / `CF_DIBV5`, e.g., Lightshot Copy) with live thumbnail previews.
-- **Antigravity AI Agent Hooks (`:47824`):** Updated top-level `win11notch` hook configuration (`PreInvocation` + `Stop`) so Antigravity activity and final completion messages stream cleanly into the Notch.
-- **Top Bar & Notch Safe-Zone:** Tightened collapsed Notch hover trigger to prevent accidental activation on browser tabs, added a 5px AppBar safe-zone below the Top Bar + Notch, and added a 1px accent separator line.
+- **Antigravity AI Agent Hooks (`:47824`):** Updated top-level `iridio` hook configuration (`PreInvocation` + `Stop`) so Antigravity activity and final completion messages stream cleanly into the Island.
+- **Top Bar & Island Safe-Zone:** Tightened collapsed Island hover trigger to prevent accidental activation on browser tabs, added a 5px AppBar safe-zone below the Top Bar + Island, and added a 1px accent separator line.
 - **Taskbar Drag & Side Dock Polish:** Fixed drag `grab_offset` anchoring when detaching or dragging near screen edges, and added `>= 5px` rounded inner corners for `Left` and `Right` docked sidebars.
 
 ---
 
 ### Highlights
 
-- **Dynamic Island / MacBook Notch**
+- **Dynamic Island**
   - Smooth spring animations (~60+ fps), artwork-tinted ambient glow, dot-matrix waveform scrubber, and 9 surface themes (`Glass`, `Graphite`, `Acrylic`, `Pure Black`, `Rose`, `Lavender`, `Peach`, `Sakura`, `Candy`) + 7 bundled SIL-OFL fonts (`Geist`, `Inter`, `Roboto`, `Noto Sans`, `Manrope`, `Nunito`, `Segoe UI`).
   - Stealth bar mode (`Left` / `Center` / `Right`), animated Pet (`Cat` / `Dog` / `Bunny`), Orbiting Quick Access Arc Buttons, and 12 interactive tabs (`Music`, `Controls`, `Alerts`, `Files + Wi-Fi Send-to-Phone QR`, `Clipboard`, `Timer/Pomodoro`, `System + Processes + TCP Ports`, `Scratchpad`, `AI Agents`, `WASAPI Mixer`, `Downloads`, `Tools`).
 - **Detachable & Top-Bar-Dockable Taskbar**
@@ -178,6 +179,6 @@ The last five ship together in one commit:
 
 ### Installation
 
-1. **Recommended (Full Installer):** Download **`Win11Notch-0.4.6-Setup.exe`** and run it to install into **`C:\Program Files\Win11Notch\`** (includes `Win11Notch.exe`, all bundled `assets\fonts\*.ttf`, and docs).
-2. **Portable ZIP:** Or download **`Win11Notch-v0.4.6-win64.zip`**, extract anywhere, and run **`Win11Notch.exe`**.
+1. **Recommended (Full Installer):** Download **`Iridio-0.4.6-Setup.exe`** and run it to install into **`C:\Program Files\Iridio\`** (includes `Iridio.exe`, all bundled `assets\fonts\*.ttf`, and docs).
+2. **Portable ZIP:** Or download **`Iridio-v0.4.6-win64.zip`**, extract anywhere, and run **`Iridio.exe`**.
 3. *(Optional)* Use `--settings` to open Settings immediately, or press `Alt + Shift + S` anytime.

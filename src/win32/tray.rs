@@ -25,7 +25,7 @@ use crate::win32::to_wide;
 pub const WM_TRAY_ICON: u32 = WM_APP + 100;
 
 const TRAY_UID: u32 = 1;
-const DEFAULT_TOOLTIP: &str = "NotchMonard \u{2014} Dynamic Island & Detachable Taskbar";
+const DEFAULT_TOOLTIP: &str = "Iridio \u{2014} Dynamic Island & Detachable Taskbar";
 
 const CMD_OPEN_SETTINGS: u32 = 1001;
 const CMD_TOGGLE_ISLAND: u32 = 1002;
@@ -59,10 +59,10 @@ pub struct TrayIcon {
 }
 
 impl TrayIcon {
-    /// Create and register the NotchMonard tray icon bound to `hwnd` using `callback_msg`
+    /// Create and register the Iridio tray icon bound to `hwnd` using `callback_msg`
     /// (typically `WM_TRAY_ICON`).
     pub fn new(hwnd: HWND, callback_msg: u32) -> windows::core::Result<Self> {
-        let hicon = create_notch_monard_icon()?;
+        let hicon = create_iridio_icon()?;
         let mut nid = build_nid(hwnd, callback_msg, hicon, DEFAULT_TOOLTIP);
         let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &mut nid).as_bool() };
         if !ok {
@@ -300,7 +300,7 @@ pub fn show_background_app_menu(
     }
 }
 
-/// Display the NotchMonard context menu at the current cursor position and return the selected `TrayAction`.
+/// Display the Iridio context menu at the current cursor position and return the selected `TrayAction`.
 pub fn show_tray_menu(hwnd: HWND, config: &AppConfig) -> Option<TrayAction> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
@@ -367,7 +367,7 @@ pub fn show_tray_menu(hwnd: HWND, config: &AppConfig) -> Option<TrayAction> {
             menu,
             check_flag(config.taskbar_enabled),
             CMD_TOGGLE_TASKBAR as usize,
-            w!("NotchMonard Taskbar"),
+            w!("Iridio Taskbar"),
         );
         let _ = AppendMenuW(
             menu,
@@ -389,7 +389,7 @@ pub fn show_tray_menu(hwnd: HWND, config: &AppConfig) -> Option<TrayAction> {
             w!("Keep Awake"),
         );
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT as usize, w!("Quit NotchMonard"));
+        let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT as usize, w!("Quit Iridio"));
 
         let cmd = track_popup_menu_at_cursor(hwnd, menu);
 
@@ -414,7 +414,7 @@ pub fn show_tray_menu(hwnd: HWND, config: &AppConfig) -> Option<TrayAction> {
 }
 
 /// Procedurally generate a crisp 32x32 dark-pill "N" tray icon via `CreateIconIndirect`.
-fn create_notch_monard_icon() -> windows::core::Result<HICON> {
+fn create_iridio_icon() -> windows::core::Result<HICON> {
     const SIZE: i32 = 32;
     let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
 

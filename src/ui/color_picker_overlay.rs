@@ -44,7 +44,7 @@ fn ensure_window_class(hinstance: HINSTANCE) {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(picker_wnd_proc),
             hInstance: hinstance,
-            lpszClassName: w!("NotchMonard_ColorPickerOverlay"),
+            lpszClassName: w!("Iridio_ColorPickerOverlay"),
             ..Default::default()
         };
         let _ = RegisterClassExW(&wc);
@@ -103,8 +103,8 @@ impl ColorPickerOverlay {
         let hwnd = unsafe {
             CreateWindowExW(
                 ex_style,
-                w!("NotchMonard_ColorPickerOverlay"),
-                w!("NotchMonard Color Picker"),
+                w!("Iridio_ColorPickerOverlay"),
+                w!("Iridio Color Picker"),
                 WS_POPUP,
                 0,
                 0,

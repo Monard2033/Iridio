@@ -40,7 +40,7 @@ const MAX_IMAGE_BYTES: usize = 256 * 1024 * 1024;
 const THUMB_MAX_W: u32 = 240;
 const THUMB_MAX_H: u32 = 150;
 
-/// Sequence number recorded right after NotchMonard itself writes to the clipboard.
+/// Sequence number recorded right after Iridio itself writes to the clipboard.
 static LAST_SELF_SEQ: AtomicU32 = AtomicU32::new(0);
 
 struct ClipboardGuard;

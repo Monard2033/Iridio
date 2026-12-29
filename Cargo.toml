@@ -1,18 +1,18 @@
 [package]
-name = "notch_monard"
-version = "0.8.4"
+name = "iridio"
+version = "0.8.5"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/Monard2033/Win11Notch"
-description = "Fast, ultra-low-RAM native Windows 11 Dynamic Island / Notch + Detachable/Top-Bar-Dockable Taskbar + Utility Suite"
+repository = "https://github.com/Monard2033/Iridio"
+description = "Iridio: fast, ultra-low-RAM native desktop layer for Windows 11 (Dynamic Island, detachable taskbar, live wallpapers, utility suite)"
 
 [[bin]]
-name = "Win11Notch"
+name = "Iridio"
 path = "src/main.rs"
 
 [features]
 default = []
-# Enable for code-signed builds installed inside C:\Program Files\Win11Notch\
+# Enable for code-signed builds installed inside C:\Program Files\Iridio\
 uiaccess = []
 
 [dependencies]

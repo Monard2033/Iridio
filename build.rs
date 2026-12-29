@@ -22,9 +22,9 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/app_icon.ico");
     println!("cargo:rerun-if-changed=assets/app_icon.rc");
     println!("cargo:rerun-if-changed=assets/app_icon_uiaccess.rc");
-    println!("cargo:rerun-if-changed=assets/Win11Notch.uiaccess.manifest");
-    println!("cargo:rerun-if-changed=assets/Win11Notch.manifest");
-    println!("cargo:rerun-if-env-changed=WIN11NOTCH_UIACCESS");
+    println!("cargo:rerun-if-changed=assets/Iridio.uiaccess.manifest");
+    println!("cargo:rerun-if-changed=assets/Iridio.manifest");
+    println!("cargo:rerun-if-env-changed=IRIDIO_UIACCESS");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os != "windows" {
@@ -34,7 +34,7 @@ fn main() {
     // Opt-in uiAccess="true" for code-signed builds installed in C:\Program Files\.
     // Unsigned portable builds keep uiAccess="false" because Windows blocks unsigned uiAccess binaries.
     let enable_uiaccess = env::var("CARGO_FEATURE_UIACCESS").is_ok()
-        || env::var("WIN11NOTCH_UIACCESS").as_deref() == Ok("1");
+        || env::var("IRIDIO_UIACCESS").as_deref() == Ok("1");
     let rc_input = if enable_uiaccess {
         "assets/app_icon_uiaccess.rc"
     } else {

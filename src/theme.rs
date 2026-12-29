@@ -127,7 +127,7 @@ pub struct SurfacePalette {
 
 impl SurfacePalette {
     /// Palette of the desktop surfaces for the current config, honouring the
-    /// Taskbar & Notch theme (System / Dark / Light).
+    /// Taskbar & Island theme (System / Dark / Light).
     pub fn for_config(cfg: &crate::config::AppConfig) -> Self {
         Self::from_style_theme(cfg.surface, theme_is_light(cfg), cfg.higher_contrast_text)
     }
@@ -554,7 +554,7 @@ fn theme_dark(
     }
 }
 
-/// Day/night base of the desktop surfaces (Taskbar, Notch/Island, Start):
+/// Day/night base of the desktop surfaces (Taskbar, Island, Start):
 /// Light/Dark as chosen, or Windows' app theme for System.
 pub fn theme_is_light(cfg: &crate::config::AppConfig) -> bool {
     use crate::config::SettingsTheme;
@@ -797,7 +797,7 @@ mod tests {
             FontChoice::Nunito,
         ] {
             let family = resolve_font_family(choice);
-            let (w, h) = canvas.measure_text("NotchMonard 123", family, 14.0, false, 400.0, 40.0);
+            let (w, h) = canvas.measure_text("Iridio 123", family, 14.0, false, 400.0, 40.0);
             assert!(w > 20.0 && h > 5.0, "failed to measure font {family}");
         }
     }

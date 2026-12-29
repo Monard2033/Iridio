@@ -240,7 +240,7 @@ fn register_class() {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinst.into(),
-            lpszClassName: w!("NotchMonardLiveWallpaper"),
+            lpszClassName: w!("IridioLiveWallpaper"),
             ..Default::default()
         };
         RegisterClassW(&wc);
@@ -323,8 +323,8 @@ fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect]) -> Vec<S
         let hwnd = unsafe {
             CreateWindowExW(
                 ex,
-                w!("NotchMonardLiveWallpaper"),
-                w!("NotchMonard Live Wallpaper"),
+                w!("IridioLiveWallpaper"),
+                w!("Iridio Live Wallpaper"),
                 WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
                 m.left - host_rc.left,
                 m.top - host_rc.top,

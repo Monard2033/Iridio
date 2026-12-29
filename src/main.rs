@@ -2,6 +2,7 @@
 
 #[allow(dead_code)]
 mod config;
+mod legacy;
 #[allow(dead_code)]
 mod services;
 #[allow(dead_code)]
@@ -70,7 +71,7 @@ extern "system" {
 /// RAII guard raising Windows multimedia timer resolution to 1ms so `SetTimer`
 /// with 15ms intervals hits 60+ fps instead of rounding up to 31.25ms (~32 fps).
 /// The resolution request is only held while the UI is actually animating: an
-/// idle/hidden notch must never keep the whole system on a 1ms timer (it adds
+/// idle/hidden island must never keep the whole system on a 1ms timer (it adds
 /// DPC load and frame-pacing stutter to games).
 struct TimerResolutionGuard {
     period_ms: u32,
@@ -180,7 +181,7 @@ impl CliOptions {
 
 fn signal_running_instance_to_quit() {
     unsafe {
-        if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, w!("Local\\NotchMonardQuitEvent")) {
+        if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, w!("Local\\IridioQuitEvent")) {
             let _ = SetEvent(ev);
             let _ = CloseHandle(ev);
         }
@@ -201,7 +202,7 @@ fn signal_running_instance_to_quit() {
 unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> BOOL {
     // 0 = CTRL_C, 1 = CTRL_BREAK, 2 = CTRL_CLOSE, 5 = CTRL_LOGOFF, 6 = CTRL_SHUTDOWN
     if matches!(ctrl_type, 0 | 1 | 2 | 5 | 6) {
-        if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, w!("Local\\NotchMonardQuitEvent")) {
+        if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, w!("Local\\IridioQuitEvent")) {
             let _ = SetEvent(ev);
             let _ = CloseHandle(ev);
         }
@@ -218,9 +219,9 @@ struct SingleInstanceGuard {
 impl SingleInstanceGuard {
     fn acquire(smoke_test: bool) -> Option<Self> {
         let name = if smoke_test {
-            w!("Local\\NotchMonardSmokeTestMutex")
+            w!("Local\\IridioSmokeTestMutex")
         } else {
-            w!("Local\\NotchMonardSingleInstanceMutex")
+            w!("Local\\IridioSingleInstanceMutex")
         };
         unsafe {
             let handle = CreateMutexW(None, false, name).ok()?;
@@ -305,7 +306,7 @@ impl HostWindow {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(host_wnd_proc),
                 hInstance: hinst,
-                lpszClassName: w!("NotchMonardHostWnd"),
+                lpszClassName: w!("IridioHostWnd"),
                 ..Default::default()
             };
             let _ = RegisterClassExW(&wc);
@@ -314,8 +315,8 @@ impl HostWindow {
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
-                w!("NotchMonardHostWnd"),
-                w!("NotchMonard Host"),
+                w!("IridioHostWnd"),
+                w!("Iridio Host"),
                 WINDOW_STYLE(0),
                 0,
                 0,
@@ -562,7 +563,7 @@ fn handle_hotkey_action(
 ) {
     match action {
         HotkeyAction::ToggleIsland => {
-            // Toggle only the notch on the display under the cursor so two monitors
+            // Toggle only the island on the display under the cursor so two monitors
             // never open/close together unless the user explicitly hovers both.
             let (cx, cy) = win32::dpi::cursor_pos();
             let key = win32::dpi::monitor_key(&win32::dpi::monitor_from_point(cx, cy));
@@ -633,7 +634,7 @@ fn write_smoke_telemetry(elapsed_ms: u128, ticks: u64) {
     let out_path = std::env::var_os("TEMP")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("notchmonard_smoke.txt");
+        .join("iridio_smoke.txt");
     let _ = std::fs::write(out_path, report);
 }
 
@@ -752,6 +753,10 @@ fn run_app() -> windows::core::Result<()> {
 
     win32::dpi::init_dpi_awareness();
 
+    if !smoke_mode {
+        // Data, settings and hooks saved under the app's previous name move over first.
+        legacy::migrate_data();
+    }
     let mut config = AppConfig::load();
     if smoke_mode {
         // Never touch the user's real Windows taskbar during automated smoke verification.
@@ -786,7 +791,7 @@ fn run_app() -> windows::core::Result<()> {
     // user session to trigger graceful WM_CLOSE so Windows taskbar/work area are always restored.
     let quit_event = if !smoke_mode {
         unsafe {
-            CreateEventW(None, true, false, w!("Local\\NotchMonardQuitEvent"))
+            CreateEventW(None, true, false, w!("Local\\IridioQuitEvent"))
                 .ok()
                 .map(|ev| {
                     let _ = ResetEvent(ev);
@@ -830,9 +835,12 @@ fn run_app() -> windows::core::Result<()> {
         settings.show();
     }
 
+    if !smoke_mode {
+        std::thread::spawn(legacy::migrate_autostart);
+    }
     if let Ok(mut s) = state.lock() {
         s.push_notice(
-            "NotchMonard",
+            "Iridio",
             "Top Bar Taskbar & Island ready · Alt+Space",
             None,
             NoticeKind::Info,
@@ -1101,7 +1109,7 @@ fn run_app() -> windows::core::Result<()> {
                     // Shared dirty flag is consumed by every Island instance above,
                     // then cleared once here so every monitor processes the same update.
                     // Background pollers suspend only when EVERY Island display is hidden by
-                    // a fullscreen game (so dual-monitor users keep their 2nd monitor Notch live).
+                    // a fullscreen game (so dual-monitor users keep their 2nd monitor Island live).
                     let all_islands_hidden_by_gaming = any_gaming_fullscreen
                         && !islands.is_empty()
                         && islands.iter().all(|w| !w.is_visible());

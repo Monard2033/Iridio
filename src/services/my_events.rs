@@ -1,6 +1,6 @@
 //! Your own calendar events (made in the Island's Calendar tab): one-off or
 //! repeating, with a reminder and an optional meeting link. Saved in
-//! `%APPDATA%\NotchMonard\events.json` and merged into every calendar view.
+//! `%APPDATA%\Iridio\events.json` and merged into every calendar view.
 
 use std::fs;
 use std::path::PathBuf;

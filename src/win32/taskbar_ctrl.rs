@@ -343,7 +343,7 @@ fn release_own_taskbar_appbars() {
             match FindWindowExW(
                 HWND::default(),
                 prev,
-                w!("NotchMonardTaskbarClass"),
+                w!("IridioTaskbarClass"),
                 PCWSTR::null(),
             ) {
                 Ok(bar) if !bar.0.is_null() => {
@@ -1039,7 +1039,7 @@ impl AppBarGuard {
             }
 
             // In "Both" mode when the native Windows taskbar is ALSO docked on this exact
-            // same edge (e.g. native Top taskbar + Win11Notch Top bar), ABM_QUERYPOS pushes
+            // same edge (e.g. native Top taskbar + Iridio Top bar), ABM_QUERYPOS pushes
             // our rect inward past the native taskbar. Reserve ONLY the extra thickness beyond
             // what the native taskbar already claims — never double-stack another 50px strip!
             if !replace_windows_taskbar && displaced_inward {
@@ -1323,13 +1323,13 @@ pub fn enumerate_background_apps() -> Vec<BackgroundApp> {
 
     let mut apps: Vec<BackgroundApp> = ctx.best.into_values().collect();
 
-    // Always include NotchMonard itself (it owns a tray icon while the app runs).
+    // Always include Iridio itself (it owns a tray icon while the app runs).
     if let Ok(exe) = std::env::current_exe() {
         let exe_path = exe.to_string_lossy().to_string();
         let icon = get_cached_window_icon(HWND::default(), &exe_path);
         apps.push(BackgroundApp {
             pid: unsafe { GetCurrentProcessId() },
-            name: "Win11Notch".to_string(),
+            name: "Iridio".to_string(),
             exe_path,
             hwnd: 0,
             icon_rgba: icon,
@@ -1456,7 +1456,7 @@ struct EnumContext {
 }
 
 /// Enumerate real visible top-level taskbar windows (excluding tool windows, cloaked UWP
-/// windows, invisible windows, shell windows, and NotchMonard's own process).
+/// windows, invisible windows, shell windows, and Iridio's own process).
 pub fn enumerate_running_apps() -> Vec<RunningApp> {
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let ctx = &mut *(lparam.0 as *mut EnumContext);
@@ -1465,7 +1465,7 @@ pub fn enumerate_running_apps() -> Vec<RunningApp> {
             return BOOL(1);
         }
 
-        // Filter out NotchMonard's own windows
+        // Filter out Iridio's own windows
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid == 0 || pid == ctx.own_pid {
@@ -1961,7 +1961,7 @@ fn downsample_rgba_bilinear(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> V
 }
 
 /// Restoring and attaching thread input so `WS_EX_NOACTIVATE` / `MA_NOACTIVATE`
-/// on the Notch bar never blocks bringing `hwnd` to the foreground.
+/// on the Island bar never blocks bringing `hwnd` to the foreground.
 ///
 /// A hidden window is never made visible: hidden windows are toolkit helpers
 /// (Qt's `ThemeChangeObserverWindow` showed up as a blank white window) or main
@@ -1977,7 +1977,7 @@ pub fn focus_hwnd_force(hwnd: HWND) {
         }
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         // Windows refuses SetForegroundWindow to a process that does not own
-        // the foreground (the Notch never takes focus on click). An injected
+        // the foreground (the Island never takes focus on click). An injected
         // no-op mouse input lifts that lock (same workaround as PowerToys).
         let nudge = INPUT {
             r#type: windows::Win32::UI::Input::KeyboardAndMouse::INPUT_MOUSE,
@@ -2054,7 +2054,7 @@ pub fn focus_hwnd_force(hwnd: HWND) {
 }
 
 /// Activate a background app's real application window (unhiding, restoring, and
-/// attaching thread input so `MA_NOACTIVATE` on the Notch bar never blocks
+/// attaching thread input so `MA_NOACTIVATE` on the Island bar never blocks
 /// activation), or launch `exe_path` for tray-only single-instance apps.
 pub fn activate_background_app(pid: u32, exe_path: &str) {
     if let Some(h) = find_app_window(pid) {
@@ -2188,7 +2188,7 @@ pub fn is_occluded_by_native_tray(taskbar_hwnd: HWND) -> Option<HWND> {
 
 /// Raise `taskbar_hwnd` above the native Windows taskbar (`Shell_TrayWnd` /
 /// `Shell_SecondaryTrayWnd`), and when docked at the top, keep every visible
-/// `NotchMonard_IslandWindow` strictly above the Top Bar across all monitors.
+/// `Iridio_IslandWindow` strictly above the Top Bar across all monitors.
 pub fn raise_taskbar_above_native_tray(taskbar_hwnd: HWND, keep_islands_above: bool) {
     if taskbar_hwnd.0.is_null() {
         return;
@@ -2209,7 +2209,7 @@ pub fn raise_taskbar_above_native_tray(taskbar_hwnd: HWND, keep_islands_above: b
                 island = FindWindowExW(
                     HWND::default(),
                     island,
-                    w!("NotchMonard_IslandWindow"),
+                    w!("Iridio_IslandWindow"),
                     PCWSTR::null(),
                 )
                 .unwrap_or_default();

@@ -930,7 +930,7 @@ impl Default for ScratchpadState {
                 },
                 ScratchTab {
                     title: "Tasks".to_string(),
-                    content: "- [ ] Try NotchMonard tabs\n".to_string(),
+                    content: "- [ ] Try Iridio tabs\n".to_string(),
                 },
             ],
             active_tab: 0,
@@ -1083,11 +1083,11 @@ pub struct SharedState {
     /// gaming), allowing background services to suspend polling without freezing a visible 2nd monitor.
     pub all_islands_hidden_by_gaming: bool,
     pub island_current_width: f32,
-    /// Live Island body width per display key so each Taskbar uses its own monitor's notch.
+    /// Live Island body width per display key so each Taskbar uses its own monitor's island.
     pub island_widths: Vec<(i64, f32)>,
     /// Per-display pending expand/collapse requests (monitor key, expand, optional tab).
     pub island_expand_requests: Vec<(i64, bool, Option<IslandTab>)>,
-    /// Expanded state per display key; used to know whether any notch is open.
+    /// Expanded state per display key; used to know whether any island is open.
     pub island_expanded_by_monitor: Vec<(i64, bool)>,
     /// Hovered state per display key; prevents multi-monitor instances from overwriting each other.
     pub island_hovered_by_monitor: Vec<(i64, bool)>,
@@ -1101,7 +1101,7 @@ pub struct SharedState {
     // Window & lifecycle signals
     pub request_open_settings: bool,
     /// Island body on screen `[x, y, w, h]` (physical px) when Settings is opened
-    /// from the Island: the Settings window then drips out of the notch.
+    /// from the Island: the Settings window then drips out of the island.
     pub settings_drop_origin: Option<[f32; 4]>,
     pub request_color_picker: bool,
     pub request_quit: bool,
@@ -1231,7 +1231,7 @@ impl SharedState {
         self.dirty_overlay = true;
     }
 
-    /// Publish the live notch body width for a specific display.
+    /// Publish the live island body width for a specific display.
     pub fn set_island_width(&mut self, monitor_key: i64, width: f32) {
         if let Some(entry) = self
             .island_widths
@@ -1250,7 +1250,7 @@ impl SharedState {
         }
     }
 
-    /// Width of the notch on a specific display (falls back to the last live width).
+    /// Width of the island on a specific display (falls back to the last live width).
     pub fn island_width_for(&self, monitor_key: i64) -> Option<f32> {
         self.island_widths
             .iter()

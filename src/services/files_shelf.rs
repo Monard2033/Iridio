@@ -17,7 +17,7 @@ use crate::state::{AppState, NoticeKind, ShelfFile};
 
 const MAX_UPLOAD_BYTES: usize = 100 * 1024 * 1024; // 100 MB safety cap
 
-/// `%APPDATA%\NotchMonard\files_shelf.json`: the parked paths, newest first.
+/// `%APPDATA%\Iridio\files_shelf.json`: the parked paths, newest first.
 /// Lives with the config, so it survives restarts and reinstalls.
 fn shelf_store_path() -> PathBuf {
     crate::config::AppConfig::config_dir().join("files_shelf.json")
@@ -440,8 +440,8 @@ fn handle_multipart_upload(body: &[u8], boundary: &str, state: &AppState) -> usi
     let delim_bytes = delim.as_bytes();
 
     let dest_dir = std::env::var_os("USERPROFILE")
-        .map(|u| PathBuf::from(u).join("Downloads").join("NotchMonard"))
-        .unwrap_or_else(|| PathBuf::from("NotchMonard_Uploads"));
+        .map(|u| PathBuf::from(u).join("Downloads").join("Iridio"))
+        .unwrap_or_else(|| PathBuf::from("Iridio_Uploads"));
     let _ = fs::create_dir_all(&dest_dir);
 
     let mut saved_paths = Vec::new();
@@ -642,7 +642,7 @@ fn format_bytes(bytes: u64) -> String {
 fn render_mobile_html(files: &[ShelfFile], show_ok: bool) -> String {
     let mut list_html = String::new();
     if files.is_empty() {
-        list_html.push_str("<p class=\"muted\">No files parked on the NotchMonard Shelf yet.</p>");
+        list_html.push_str("<p class=\"muted\">No files parked on the Iridio Shelf yet.</p>");
     } else {
         for (idx, f) in files.iter().enumerate() {
             let name = html_escape(&f.name);
@@ -671,7 +671,7 @@ fn render_mobile_html(files: &[ShelfFile], show_ok: bool) -> String {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>NotchMonard Send to Phone</title>
+<title>Iridio Send to Phone</title>
 <style>
 body{{margin:0;padding:18px;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#0d1017;color:#f8fafc}}
 .wrap{{max-width:520px;margin:0 auto}}
@@ -688,7 +688,7 @@ input[type=file],textarea{{width:100%;box-sizing:border-box;background:#0f141e;c
 </head>
 <body>
 <div class="wrap">
-<h1>NotchMonard Shelf</h1>
+<h1>Iridio Shelf</h1>
 {ok_html}
 <div class="card">
 <strong>Parked PC Files</strong>

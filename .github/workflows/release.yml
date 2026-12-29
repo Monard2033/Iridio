@@ -33,23 +33,23 @@ jobs:
         run: |
           $tag = if ("${{ github.ref_name }}" -like "v*") { "${{ github.ref_name }}" } else { "${{ inputs.tag }}" }
           $ver = $tag.TrimStart('v')
-          $stage = "dist\Win11Notch-$tag-win64"
+          $stage = "dist\Iridio-$tag-win64"
           New-Item -ItemType Directory -Force -Path "$stage\assets\fonts" | Out-Null
-          Copy-Item "target\release\Win11Notch.exe" "$stage\Win11Notch.exe"
+          Copy-Item "target\release\Iridio.exe" "$stage\Iridio.exe"
           Copy-Item "assets\fonts\*.ttf" "$stage\assets\fonts\"
           Copy-Item "README.md", "LICENSE", "PRIVACY.md", "SECURITY.md" "$stage\"
-          Compress-Archive -Path "$stage\*" -DestinationPath "dist\Win11Notch-$tag-win64.zip" -Force
-          Copy-Item "target\release\Win11Notch.exe" "dist\Win11Notch.exe"
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\Iridio-$tag-win64.zip" -Force
+          Copy-Item "target\release\Iridio.exe" "dist\Iridio.exe"
 
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          & $iscc "/DAppVersion=$ver" "installer\Win11Notch_Setup.iss"
+          & $iscc "/DAppVersion=$ver" "installer\Iridio_Setup.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
 
-          $setupExe = Get-ChildItem "dist\Win11Notch-*-Setup.exe" | Select-Object -First 1 -ExpandProperty FullName
-          Get-FileHash "dist\Win11Notch-$tag-win64.zip", "dist\Win11Notch.exe", $setupExe -Algorithm SHA256 |
+          $setupExe = Get-ChildItem "dist\Iridio-*-Setup.exe" | Select-Object -First 1 -ExpandProperty FullName
+          Get-FileHash "dist\Iridio-$tag-win64.zip", "dist\Iridio.exe", $setupExe -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
             Set-Content "dist\SHA256SUMS.txt"
       - name: Publish GitHub Release
@@ -59,7 +59,7 @@ jobs:
           name: ${{ github.ref_name != 'main' && github.ref_name || inputs.tag }}
           body_path: RELEASE_NOTES.md
           files: |
-            dist/Win11Notch-*-win64.zip
-            dist/Win11Notch-*-Setup.exe
-            dist/Win11Notch.exe
+            dist/Iridio-*-win64.zip
+            dist/Iridio-*-Setup.exe
+            dist/Iridio.exe
             dist/SHA256SUMS.txt

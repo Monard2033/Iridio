@@ -186,9 +186,9 @@ fn unix_ms_to_filetime(ms: i64) -> u64 {
     ((ms + 11_644_473_600_000).max(0) as u64) * 10_000
 }
 
-/// `%APPDATA%\NotchMonard\capture_seen.json`: when each capturing process
+/// `%APPDATA%\Iridio\capture_seen.json`: when each capturing process
 /// (`path|pid`) was first seen, so a call keeps its real start time across a
-/// restart of NotchMonard.
+/// restart of Iridio.
 fn seen_store_path() -> std::path::PathBuf {
     crate::config::AppConfig::config_dir().join("capture_seen.json")
 }
@@ -459,7 +459,7 @@ pub fn poll() -> PrivacyState {
 }
 
 /// Spawn the privacy indicator poller (`nm-privacy`, 2s interval; 1s during a
-/// call so the notch's call timer ticks).
+/// call so the island's call timer ticks).
 pub fn spawn(state: AppState) {
     let _ = std::thread::Builder::new()
         .name("nm-privacy".into())

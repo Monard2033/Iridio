@@ -10,9 +10,9 @@ use serde_json::{json, Value};
 use crate::services::{should_quit, sleep_interruptible};
 use crate::state::AppState;
 
-const HOOK_MARKER: &str = "NotchMonard";
-const HERMES_BEGIN_MARKER: &str = "# BEGIN NotchMonard Hook";
-const HERMES_END_MARKER: &str = "# END NotchMonard Hook";
+const HOOK_MARKER: &str = "Iridio";
+const HERMES_BEGIN_MARKER: &str = "# BEGIN Iridio Hook";
+const HERMES_END_MARKER: &str = "# END Iridio Hook";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentHookStatus {
@@ -139,7 +139,7 @@ fn handle_hook_connection(mut stream: TcpStream, state: &AppState) {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
 
     if method == "GET" && path == "/health" {
-        write_json(&mut stream, "200 OK", r#"{"ok":true,"service":"NotchMonard"}"#);
+        write_json(&mut stream, "200 OK", r#"{"ok":true,"service":"Iridio"}"#);
         return;
     }
 
@@ -278,6 +278,14 @@ pub fn clear_sessions(state: &AppState) {
 // Safe, non-destructive hook discovery & toggling for supported AI coding agents
 // -----------------------------------------------------------------------------
 
+/// Config files of every supported agent (whether they exist or not).
+pub fn agent_config_files() -> Vec<PathBuf> {
+    ["claude", "codex", "antigravity", "hermes"]
+        .iter()
+        .filter_map(|a| agent_config_path(a).map(|(_, p)| p))
+        .collect()
+}
+
 fn agent_config_path(agent: &str) -> Option<(&'static str, PathBuf)> {
     let home = std::env::var_os("USERPROFILE").map(PathBuf::from)?;
     match agent.trim().to_ascii_lowercase().as_str() {
@@ -296,7 +304,7 @@ fn agent_config_path(agent: &str) -> Option<(&'static str, PathBuf)> {
     }
 }
 
-/// Inspect whether an AI agent's configuration exists and has NotchMonard's hook connected.
+/// Inspect whether an AI agent's configuration exists and has Iridio's hook connected.
 pub fn check_agent_hook_status(agent: &str) -> AgentHookStatus {
     let Some((_canonical, path)) = agent_config_path(agent) else {
         return AgentHookStatus::NotFound;
@@ -316,7 +324,7 @@ pub fn check_agent_hook_status(agent: &str) -> AgentHookStatus {
     AgentHookStatus::NotConnected
 }
 
-/// Safely add or remove ONLY NotchMonard's hook entry for `agent` (creating a `.notchmonard-backup`
+/// Safely add or remove ONLY Iridio's hook entry for `agent` (creating a `.iridio-backup`
 /// copy before modifying any existing config). Returns `Ok(true)` if now connected, `Ok(false)` if disconnected.
 pub fn toggle_agent_hook(agent: &str, port: u16) -> Result<bool, String> {
     let (canonical, path) = agent_config_path(agent)
@@ -343,7 +351,7 @@ pub fn toggle_agent_hook(agent: &str, port: u16) -> Result<bool, String> {
 fn backup_if_exists(path: &Path) -> Result<(), String> {
     if path.exists() {
         let mut backup_os = path.as_os_str().to_os_string();
-        backup_os.push(".notchmonard-backup");
+        backup_os.push(".iridio-backup");
         let backup_path = PathBuf::from(backup_os);
         fs::copy(path, &backup_path)
             .map_err(|e| format!("Failed to create backup {}: {e}", backup_path.display()))?;
@@ -353,11 +361,11 @@ fn backup_if_exists(path: &Path) -> Result<(), String> {
 
 fn hook_command_for(canonical: &str, port: u16) -> String {
     format!(
-        "curl.exe -s -m 2 -X POST -H \"Content-Type: application/json\" -H \"X-NotchMonard: 1\" --data-binary @- \"http://127.0.0.1:{port}/agent?source={canonical}\""
+        "curl.exe -s -m 2 -X POST -H \"Content-Type: application/json\" -H \"X-Iridio: 1\" --data-binary @- \"http://127.0.0.1:{port}/agent?source={canonical}\""
     )
 }
 
-fn is_notchmonard_entry(val: &Value) -> bool {
+fn is_iridio_entry(val: &Value) -> bool {
     val.to_string().contains(HOOK_MARKER)
 }
 
@@ -375,7 +383,7 @@ fn toggle_json_hooks(path: &Path, canonical: &str, port: u16) -> Result<bool, St
         json!({})
     };
 
-    let currently_connected = is_notchmonard_entry(&root);
+    let currently_connected = is_iridio_entry(&root);
 
     let root_obj = root
         .as_object_mut()
@@ -383,11 +391,11 @@ fn toggle_json_hooks(path: &Path, canonical: &str, port: u16) -> Result<bool, St
 
     if canonical == "antigravity" {
         if currently_connected {
-            root_obj.remove("win11notch");
+            root_obj.remove("iridio");
             if let Some(hooks_obj) = root_obj.get_mut("hooks").and_then(|v| v.as_object_mut()) {
                 for (_ev, arr_val) in hooks_obj.iter_mut() {
                     if let Some(arr) = arr_val.as_array_mut() {
-                        arr.retain(|item| !is_notchmonard_entry(item));
+                        arr.retain(|item| !is_iridio_entry(item));
                     }
                 }
                 hooks_obj.retain(|_, v| v.as_array().map(|a| !a.is_empty()).unwrap_or(true));
@@ -401,7 +409,7 @@ fn toggle_json_hooks(path: &Path, canonical: &str, port: u16) -> Result<bool, St
             let cmd = hook_command_for(canonical, port);
             // Antigravity hooks.json uses top-level named groups; register PreInvocation (status) + Stop (final completion only)
             root_obj.insert(
-                "win11notch".to_string(),
+                "iridio".to_string(),
                 json!({
                     "PreInvocation": [
                         {
@@ -433,10 +441,10 @@ fn toggle_json_hooks(path: &Path, canonical: &str, port: u16) -> Result<bool, St
     let event_keys = ["PreToolUse", "Notification", "Stop"];
 
     if currently_connected {
-        // Remove ONLY NotchMonard entries while preserving all user hooks
+        // Remove ONLY Iridio entries while preserving all user hooks
         for (_ev, arr_val) in hooks_obj.iter_mut() {
             if let Some(arr) = arr_val.as_array_mut() {
-                arr.retain(|item| !is_notchmonard_entry(item));
+                arr.retain(|item| !is_iridio_entry(item));
             }
         }
         write_json_atomic(path, &root)?;
@@ -446,7 +454,7 @@ fn toggle_json_hooks(path: &Path, canonical: &str, port: u16) -> Result<bool, St
         for ev in event_keys {
             let entry = hooks_obj.entry(ev).or_insert_with(|| json!([]));
             if let Some(arr) = entry.as_array_mut() {
-                arr.retain(|item| !is_notchmonard_entry(item));
+                arr.retain(|item| !is_iridio_entry(item));
                 arr.push(json!({
                     "matcher": "*",
                     "hooks": [
@@ -509,7 +517,7 @@ fn toggle_hermes_yaml(path: &Path, port: u16) -> Result<bool, String> {
             updated.push('\n');
         }
         updated.push_str(&format!(
-            "\n{HERMES_BEGIN_MARKER}\nnotchmonard_webhook: \"http://127.0.0.1:{port}/agent?source=hermes\"\n{HERMES_END_MARKER}\n"
+            "\n{HERMES_BEGIN_MARKER}\niridio_webhook: \"http://127.0.0.1:{port}/agent?source=hermes\"\n{HERMES_END_MARKER}\n"
         ));
         fs::write(path, updated).map_err(|e| format!("Failed to write Hermes config: {e}"))?;
         Ok(true)

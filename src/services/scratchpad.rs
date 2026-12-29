@@ -18,7 +18,7 @@ struct ScratchpadDto {
     active_tab: usize,
 }
 
-/// Path to `%APPDATA%\NotchMonard\scratchpad.json`.
+/// Path to `%APPDATA%\Iridio\scratchpad.json`.
 pub fn scratchpad_path() -> PathBuf {
     AppConfig::config_dir().join("scratchpad.json")
 }
@@ -50,7 +50,7 @@ pub fn load_scratchpad() -> ScratchpadState {
     ScratchpadState::default()
 }
 
-/// Atomically persist scratchpad tabs to `%APPDATA%\NotchMonard\scratchpad.json`.
+/// Atomically persist scratchpad tabs to `%APPDATA%\Iridio\scratchpad.json`.
 pub fn save_scratchpad(pad: &ScratchpadState) -> Result<(), String> {
     let dir = AppConfig::config_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create scratchpad dir: {e}"))?;

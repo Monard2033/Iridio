@@ -402,7 +402,7 @@ pub(super) fn render_tab_music(
     let vol_h = 22.0 * scale;
     let vol_y = y + h - vol_h;
 
-    // Smooth Spotify/NotchPixel rolling lyrics (no container box -> more horizontal room + soft glow on active line)
+    // Smooth Spotify-style rolling lyrics (no container box -> more horizontal room + soft glow on active line)
     let stage_y = scrub_y + scrub_h + 3.0 * scale;
     let stage_h = (vol_y - stage_y - 3.0 * scale).max(0.0);
 

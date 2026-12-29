@@ -8,7 +8,7 @@ use crate::config::{
 };
 use crate::theme::{Rgba, SurfacePalette};
 use crate::ui::icons::{draw_icon, IconId};
-use crate::win32::d2d::{Canvas, NotchEdge, TextAlign};
+use crate::win32::d2d::{Canvas, CutoutEdge, TextAlign};
 
 use super::{
     Action, BoolField, ClickTarget, RectF, SettingsPalette, SettingsSection, SettingsSnapshot,
@@ -36,7 +36,7 @@ pub(super) fn draw_sidebar(
         pal.border_card,
     );
 
-    // Brand Header: sleek monochrome "W" badge + Win11Notch + version
+    // Brand Header: sleek monochrome "W" badge + Iridio + version
     let badge = RectF::new(18.0 * s, 18.0 * s, 34.0 * s, 34.0 * s);
     c.fill_rounded_rect(
         badge.x,
@@ -70,7 +70,7 @@ pub(super) fn draw_sidebar(
         TextAlign::Center,
     );
     c.draw_text(
-        "Win11Notch",
+        "Iridio",
         60.0 * s,
         17.0 * s,
         170.0 * s,
@@ -375,7 +375,7 @@ pub(super) fn draw_live_preview_banner(
 
     // Live miniature Dynamic Island preview
     if cfg.island_enabled {
-        let top_off = if cfg.shape == IslandShape::Notch {
+        let top_off = if cfg.shape == IslandShape::Cutout {
             0.0
         } else {
             (4.0 + cfg.distance_from_top as f32 * 0.45) * s
@@ -403,15 +403,15 @@ pub(super) fn draw_live_preview_banner(
             (4.0 * s) + corner_f * (ih * 0.5 - 4.0 * s)
         };
 
-        if cfg.shape == IslandShape::Notch {
-            c.fill_notch_path(
+        if cfg.shape == IslandShape::Cutout {
+            c.fill_cutout_path(
                 ix,
                 iy,
                 iw,
                 ih,
                 11.0 * s,
                 ir.min(15.0 * s),
-                NotchEdge::Top,
+                CutoutEdge::Top,
                 p.bg,
                 Some((1.0, p.border)),
             );
@@ -467,7 +467,7 @@ pub(super) fn draw_live_preview_banner(
                 &snap.media_title
             };
             let artist = if snap.media_artist.is_empty() {
-                "Win11Notch Live Preview"
+                "Iridio Live Preview"
             } else {
                 &snap.media_artist
             };
@@ -532,7 +532,7 @@ pub(super) fn draw_live_preview_banner(
         });
     }
 
-    // Bottom-left NotchPixel live preview caption
+    // Bottom-left IslandPixel live preview caption
     c.draw_text(
         "Live preview. Point at the island, play, skip, scrub.",
         rect.x + 16.0 * s,
@@ -566,7 +566,7 @@ fn draw_mini_taskbar_preview(
     p: &SurfacePalette,
     font: &str,
 ) {
-    let is_notch = cfg.taskbar_style == IslandShape::Notch;
+    let is_cutout = cfg.taskbar_style == IslandShape::Cutout;
     let ht = ((cfg.taskbar_horizontal_height.clamp(35, 60) - 35) as f32) / 25.0;
     let vt = ((cfg.taskbar_vertical_width.clamp(36, 100) - 36) as f32) / 64.0;
     let mini_h = 20.0 + ht * 22.0;
@@ -614,9 +614,9 @@ fn draw_mini_taskbar_preview(
             let bw = (frame.w * 0.56).min(300.0);
             let bh = mini_h + 2.0;
             let bx = frame.x + (frame.w - bw) * 0.5;
-            let by = if is_notch { frame.y + frame.h - bh } else { frame.y + frame.h - bh - 8.0 };
-            if is_notch {
-                c.fill_notch_path(bx, by, bw, bh, 8.0, 10.0, NotchEdge::Bottom, p.bg, Some((1.0, p.border)));
+            let by = if is_cutout { frame.y + frame.h - bh } else { frame.y + frame.h - bh - 8.0 };
+            if is_cutout {
+                c.fill_cutout_path(bx, by, bw, bh, 8.0, 10.0, CutoutEdge::Bottom, p.bg, Some((1.0, p.border)));
             } else {
                 c.fill_rounded_rect(bx, by, bw, bh, 10.0, 10.0, p.bg);
                 c.stroke_rounded_rect(bx, by, bw, bh, 10.0, 10.0, 1.0, p.border);
@@ -633,9 +633,9 @@ fn draw_mini_taskbar_preview(
             let bw = mini_w;
             let bh = 116.0;
             let bx = if cfg.taskbar_position == TaskbarPosition::Left {
-                frame.x + if is_notch { 0.0 } else { 8.0 }
+                frame.x + if is_cutout { 0.0 } else { 8.0 }
             } else {
-                frame.x + frame.w - bw - if is_notch { 0.0 } else { 8.0 }
+                frame.x + frame.w - bw - if is_cutout { 0.0 } else { 8.0 }
             };
             let by = frame.y + (frame.h - bh) * 0.5;
             c.fill_rounded_rect(bx, by, bw, bh, 9.0, 9.0, p.bg);

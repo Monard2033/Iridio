@@ -8,7 +8,7 @@ use crate::state::{ActiveNotice, IslandTab, PetAction, PetState, SharedState};
 use crate::theme::{lerp_f32, resolve_font_family, Rgba, SurfacePalette};
 use crate::ui::icons::{self, IconId};
 use crate::win32::d2d::{
-    extract_album_palette, extract_dominant_color, Canvas, NotchEdge, TextAlign,
+    extract_album_palette, extract_dominant_color, Canvas, CutoutEdge, TextAlign,
 };
 
 use super::tabs_primary::{
@@ -25,7 +25,7 @@ use super::{
 };
 
 /// Shared live Island preview renderer for `settings_window.rs` (renders the exact same
-/// Notch/Island geometry, surface palette, resting mode, pet, visualizer, or expanded card).
+/// Island geometry, surface palette, resting mode, pet, visualizer, or expanded card).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_island_preview(
     canvas: &Canvas<'_>,
@@ -150,7 +150,7 @@ pub(super) fn draw_stealth_trigger(
     _cfg: &AppConfig,
     hits: &mut Vec<HitRegion>,
 ) {
-    // Pure 0.0 alpha outside the capsule; render NotchPixel's sleek 88x5px minimal stealth bar
+    // Pure 0.0 alpha outside the capsule; render a sleek 88x5px minimal stealth bar
     let bar_w = (88.0 * scale).min(w);
     let bar_h = (5.0 * scale).min(h);
     let bx = x + (w - bar_w) * 0.5;
@@ -206,7 +206,7 @@ pub(super) fn render_island_surface(
 
     let expanded_r = lerp_f32(6.0 * scale, 15.0 * scale, corner_t);
     let slim_max_r = match cfg.shape {
-        IslandShape::Notch => (h * 0.5).min(15.0 * scale),
+        IslandShape::Cutout => (h * 0.5).min(15.0 * scale),
         IslandShape::Island => h * 0.5,
     };
     let slim_r = lerp_f32(6.0 * scale, slim_max_r, corner_t);
@@ -242,42 +242,42 @@ pub(super) fn render_island_surface(
 
     // 1. Notice aura, drop shadow, and shell background fill
     match cfg.shape {
-        IslandShape::Notch => {
+        IslandShape::Cutout => {
             if let Some((col, phase)) = notice_pulse {
                 for (spread, alpha) in [(10.0, 0.05), (6.0, 0.11), (3.0, 0.20)] {
                     let sp = spread * scale;
-                    canvas.fill_notch_path(
+                    canvas.fill_cutout_path(
                         x - sp,
                         y,
                         w + sp * 2.0,
                         h + sp,
                         shoulder_r,
                         corner_r + sp,
-                        NotchEdge::Top,
+                        CutoutEdge::Top,
                         col.with_alpha(alpha * phase),
                         None,
                     );
                 }
             }
-            canvas.fill_notch_path(
+            canvas.fill_cutout_path(
                 x - 2.0 * scale,
                 y,
                 w + 4.0 * scale,
                 h + 3.0 * scale,
                 shoulder_r,
                 corner_r + 2.0 * scale,
-                NotchEdge::Top,
+                CutoutEdge::Top,
                 Rgba::new(0.0, 0.0, 0.0, 0.22),
                 None,
             );
-            canvas.fill_notch_path(
+            canvas.fill_cutout_path(
                 x,
                 y,
                 w,
                 h,
                 shoulder_r,
                 corner_r,
-                NotchEdge::Top,
+                CutoutEdge::Top,
                 palette.bg,
                 None,
             );
@@ -322,8 +322,8 @@ pub(super) fn render_island_surface(
     let need_geom_clip = openness >= 0.08 || view.dominant_glow.is_some() || closed_media_aurora;
     let layer_clipped = if need_geom_clip {
         match cfg.shape {
-            IslandShape::Notch => {
-                canvas.push_notch_clip(x, y, w, h, shoulder_r, corner_r, NotchEdge::Top)
+            IslandShape::Cutout => {
+                canvas.push_cutout_clip(x, y, w, h, shoulder_r, corner_r, CutoutEdge::Top)
             }
             IslandShape::Island => canvas.push_rounded_rect_clip(x, y, w, h, corner_r, corner_r),
         }
@@ -405,7 +405,7 @@ pub(super) fn render_island_surface(
     } else if openness >= 0.20 {
         if let Some(glow_col) = view.dominant_glow {
             let glow_alpha = match cfg.shape {
-                IslandShape::Notch => {
+                IslandShape::Cutout => {
                     if o > 0.2 {
                         0.26
                     } else {
@@ -432,9 +432,9 @@ pub(super) fn render_island_surface(
         }
     }
 
-    // Inner safe content rect (Notch leaves room for concave shoulders)
+    // Inner safe content rect (Island leaves room for concave shoulders)
     let side_inset = match cfg.shape {
-        IslandShape::Notch => shoulder_r + 8.0 * scale,
+        IslandShape::Cutout => shoulder_r + 8.0 * scale,
         IslandShape::Island => 10.0 * scale,
     };
     let ix = x + side_inset;
@@ -508,15 +508,15 @@ pub(super) fn render_island_surface(
 
     // 5. Outer border stroke + top specular rim cleanly framing clipped content
     match cfg.shape {
-        IslandShape::Notch => {
-            canvas.fill_notch_path(
+        IslandShape::Cutout => {
+            canvas.fill_cutout_path(
                 x,
                 y,
                 w,
                 h,
                 shoulder_r,
                 corner_r,
-                NotchEdge::Top,
+                CutoutEdge::Top,
                 Rgba::TRANSPARENT,
                 Some((border_w, border_col)),
             );
@@ -613,7 +613,7 @@ fn render_orbit_buttons(
     if anim_t <= 0.01 {
         return;
     }
-    // Orbs follow the Taskbar & Notch theme: dark glass at night, white by day.
+    // Orbs follow the Taskbar & Island theme: dark glass at night, white by day.
     let orb_pal = SurfacePalette::for_config(&state.config);
     let light = orb_pal.is_light;
     let btn_d = 47.0 * scale * (0.72 + 0.28 * anim_t);
@@ -880,7 +880,7 @@ fn render_collapsed_content(
 }
 
 /// iOS-style privacy indicators in the top-right corner of the collapsed
-/// notch: green = camera in use, orange = microphone in use, muted moon = DND active.
+/// island: green = camera in use, orange = microphone in use, muted moon = DND active.
 fn draw_privacy_dots(
     canvas: &Canvas<'_>,
     x: f32,
@@ -1464,7 +1464,7 @@ fn render_collapsed_activity(
     // Priority 6: Configured Resting Mode
     match cfg.resting_mode {
         RestingMode::Nothing => {
-            // Minimal sleek NotchPixel resting pill with subtle hardware sensor accent
+            // Minimal sleek resting pill with subtle hardware sensor accent
             let cy = y + h * 0.5;
             let lens_x = x + w - 12.0 * scale;
             canvas.fill_circle(lens_x, cy, 4.0 * scale, Rgba::new(0.08, 0.12, 0.22, 0.7));
@@ -2682,7 +2682,7 @@ fn render_top_tab_strip(
     push_hit(hits, pal_x, y, util_btn_w, h, HitAction::CycleSurface);
 }
 
-// --- Tab 1: Music (NotchPixel Artwork-Tinted Glass + Dot-Matrix Waveform Scrubber) ---
+// --- Tab 1: Music (Artwork-Tinted Glass + Dot-Matrix Waveform Scrubber) ---
 
 #[allow(clippy::too_many_arguments)]
 

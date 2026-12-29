@@ -5,16 +5,16 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IslandShape {
     Island,
-    Notch,
+    Cutout,
 }
 
 impl IslandShape {
-    pub const ALL: &'static [IslandShape] = &[IslandShape::Island, IslandShape::Notch];
+    pub const ALL: &'static [IslandShape] = &[IslandShape::Island, IslandShape::Cutout];
 
     pub fn label(self) -> &'static str {
         match self {
             IslandShape::Island => "Island",
-            IslandShape::Notch => "Notch",
+            IslandShape::Cutout => "Cutout",
         }
     }
 }
@@ -670,8 +670,8 @@ pub struct AppConfig {
     /// Legacy separate Settings-window theme; the App theme (`bar_theme`) now
     /// drives the Settings window too. Kept so older configs still load.
     pub settings_theme: SettingsTheme,
-    /// App theme: day/night base of everything NotchMonard draws (Taskbar,
-    /// Notch/Island, Start, HUDs and the Settings window). System = follow Windows.
+    /// App theme: day/night base of everything Iridio draws (Taskbar,
+    /// Island, Start, HUDs and the Settings window). System = follow Windows.
     #[serde(default = "default_bar_theme")]
     pub bar_theme: SettingsTheme,
     pub lyrics_enabled: bool,
@@ -961,9 +961,9 @@ impl AppConfig {
 
     pub fn config_dir() -> PathBuf {
         if let Ok(appdata) = std::env::var("APPDATA") {
-            PathBuf::from(appdata).join("NotchMonard")
+            PathBuf::from(appdata).join("Iridio")
         } else {
-            PathBuf::from(".").join("NotchMonard")
+            PathBuf::from(".").join("Iridio")
         }
     }
 
@@ -996,11 +996,15 @@ impl AppConfig {
             }
         }
         let cfg = Self::default();
-        let _ = cfg.save();
+        // Write defaults only on a first run: a file that exists but does not parse
+        // is the user's settings and must not be overwritten.
+        if !path.exists() {
+            let _ = cfg.save();
+        }
         cfg
     }
 
-    /// Persist configuration atomically to `%APPDATA%\NotchMonard\config.json`.
+    /// Persist configuration atomically to `%APPDATA%\Iridio\config.json`.
     pub fn save(&self) -> Result<(), String> {
         let dir = Self::config_dir();
         fs::create_dir_all(&dir).map_err(|e| format!("Failed to create config dir: {e}"))?;
@@ -1126,3 +1130,4 @@ mod tests {
 fn default_bar_theme() -> SettingsTheme {
     SettingsTheme::Dark
 }
+

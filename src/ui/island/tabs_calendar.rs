@@ -954,10 +954,10 @@ fn render_editor(
             } else {
                 ""
             };
-            format!("The notch rings at {}{day_note} · Enter saves · Tab next field", hm(at))
+            format!("The island rings at {}{day_note} · Enter saves · Tab next field", hm(at))
         }
         (Some(before), None) => format!(
-            "The notch rings {} the day starts · Enter saves",
+            "The island rings {} the day starts · Enter saves",
             if before == 0 {
                 "when".to_string()
             } else {

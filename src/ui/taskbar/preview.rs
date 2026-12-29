@@ -85,7 +85,7 @@ fn register_class() {
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("NotchMonardPreviewPopup"),
+            lpszClassName: w!("IridioPreviewPopup"),
             ..Default::default()
         };
         RegisterClassExW(&wc);
@@ -112,8 +112,8 @@ impl PreviewPopup {
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
-                w!("NotchMonardPreviewPopup"),
-                w!("NotchMonard Window Preview"),
+                w!("IridioPreviewPopup"),
+                w!("Iridio Window Preview"),
                 WS_POPUP,
                 0,
                 0,

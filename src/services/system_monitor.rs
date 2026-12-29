@@ -848,7 +848,7 @@ pub(crate) fn resolve_process_exe_name(pid: u32) -> Option<String> {
 }
 
 /// Terminate a process by PID with strict safety guards:
-/// refuses PID 0, PID 4, NotchMonard's own PID, `node.exe`, and critical Windows system processes.
+/// refuses PID 0, PID 4, Iridio's own PID, `node.exe`, and critical Windows system processes.
 pub fn kill_process_by_pid(pid: u32) -> Result<(), String> {
     if pid == 0 {
         return Err("Refusing to terminate System Idle Process (PID 0)".to_string());
@@ -857,7 +857,7 @@ pub fn kill_process_by_pid(pid: u32) -> Result<(), String> {
         return Err("Refusing to terminate Windows System Process (PID 4)".to_string());
     }
     if pid == std::process::id() {
-        return Err("Refusing to terminate NotchMonard itself".to_string());
+        return Err("Refusing to terminate Iridio itself".to_string());
     }
 
     if let Some(name) = resolve_process_exe_name(pid) {

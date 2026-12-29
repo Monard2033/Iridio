@@ -789,19 +789,19 @@ mod tests {
 
     #[test]
     fn detects_and_flips_file_paths() {
-        let win_path = r"C:\Users\Monard\Documents\main.rs";
+        let win_path = r"C:\Users\User\Documents\main.rs";
         assert_eq!(detect_kind(win_path), Some(SmartKind::FilePath));
         assert_eq!(badge_for(win_path), Some(("PATH", SmartKind::FilePath)));
         assert_eq!(
             apply_action(win_path, "flip_slashes").as_deref(),
-            Some("C:/Users/Monard/Documents/main.rs")
+            Some("C:/Users/User/Documents/main.rs")
         );
 
-        let unix_path = "C:/Users/Monard/Documents/main.rs";
+        let unix_path = "C:/Users/User/Documents/main.rs";
         assert_eq!(detect_kind(unix_path), Some(SmartKind::FilePath));
         assert_eq!(
             apply_action(unix_path, "flip_slashes").as_deref(),
-            Some(r"C:\Users\Monard\Documents\main.rs")
+            Some(r"C:\Users\User\Documents\main.rs")
         );
     }
 }

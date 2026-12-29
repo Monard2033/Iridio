@@ -1,8 +1,8 @@
 //! "Water drop" opening transition for the Settings window: a drop bulges out
-//! of the bottom of the Notch, pinches off, falls toward the window and spreads
+//! of the bottom of the Island, pinches off, falls toward the window and spreads
 //! into its rectangle while the real window fades in underneath.
 //!
-//! Drawn in a click-through, no-activate layered overlay that spans the notch
+//! Drawn in a click-through, no-activate layered overlay that spans the island
 //! and the window; driven by `SettingsWindow::tick` (main loop runs at full
 //! frame rate while `is_active`).
 
@@ -42,7 +42,7 @@ fn ensure_class(hinst: HINSTANCE) {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(drop_wnd_proc),
             hInstance: hinst,
-            lpszClassName: w!("NotchMonard_SettingsDrop"),
+            lpszClassName: w!("Iridio_SettingsDrop"),
             ..Default::default()
         };
         let _ = RegisterClassExW(&wc);
@@ -75,8 +75,8 @@ pub struct DropTransition {
     /// Overlay origin on screen.
     ox: i32,
     oy: i32,
-    /// Notch body and target window, relative to the overlay.
-    notch: RectF,
+    /// Island body and target window, relative to the overlay.
+    island: RectF,
     target: RectF,
     from_color: Rgba,
     to_color: Rgba,
@@ -87,11 +87,11 @@ pub struct DropTransition {
     revealed: bool,
 }
 
-/// `NOTCHMONARD_DROP_SLOWMO=8` stretches the transition for visual checks.
+/// `IRIDIO_DROP_SLOWMO=8` stretches the transition for visual checks.
 fn slowmo() -> f32 {
     static F: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *F.get_or_init(|| {
-        std::env::var("NOTCHMONARD_DROP_SLOWMO")
+        std::env::var("IRIDIO_DROP_SLOWMO")
             .ok()
             .and_then(|v| v.parse::<f32>().ok())
             .filter(|v| v.is_finite())
@@ -130,20 +130,20 @@ fn phase(p: f32, a: f32, b: f32) -> f32 {
 }
 
 impl DropTransition {
-    /// `notch`: Island body on screen; `target`: Settings window rect on screen.
+    /// `island`: Island body on screen; `target`: Settings window rect on screen.
     pub fn start(
         engine: &D2dEngine,
-        notch: RectF,
+        island: RectF,
         target: RectF,
         from_color: Rgba,
         to_color: Rgba,
         scale: f32,
     ) -> Option<Self> {
         let pad = 24.0 * scale;
-        let left = notch.x.min(target.x) - pad;
-        let top = notch.y.min(target.y) - pad;
-        let right = (notch.x + notch.w).max(target.x + target.w) + pad;
-        let bottom = (notch.y + notch.h).max(target.y + target.h) + pad;
+        let left = island.x.min(target.x) - pad;
+        let top = island.y.min(target.y) - pad;
+        let right = (island.x + island.w).max(target.x + target.w) + pad;
+        let bottom = (island.y + island.h).max(target.y + target.h) + pad;
         let (ox, oy) = (left.floor() as i32, top.floor() as i32);
         let (w, h) = ((right - left).ceil() as u32, (bottom - top).ceil() as u32);
         if w < 8 || h < 8 || w > 16384 || h > 16384 {
@@ -154,8 +154,8 @@ impl DropTransition {
             ensure_class(hinst);
             let hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                w!("NotchMonard_SettingsDrop"),
-                w!("NotchMonard Settings Transition"),
+                w!("Iridio_SettingsDrop"),
+                w!("Iridio Settings Transition"),
                 WS_POPUP,
                 ox,
                 oy,
@@ -185,7 +185,7 @@ impl DropTransition {
                 surface,
                 ox,
                 oy,
-                notch: rel(notch),
+                island: rel(island),
                 target: rel(target),
                 from_color,
                 to_color,
@@ -201,9 +201,9 @@ impl DropTransition {
         }
     }
 
-    /// Follow the notch while the Island collapses (screen rect).
-    pub fn set_notch(&mut self, r: RectF) {
-        self.notch = RectF {
+    /// Follow the island while the Island collapses (screen rect).
+    pub fn set_island(&mut self, r: RectF) {
+        self.island = RectF {
             x: r.x - self.ox as f32,
             y: r.y - self.oy as f32,
             w: r.w,
@@ -249,11 +249,11 @@ impl DropTransition {
     }
 
     fn render(&mut self, engine: &D2dEngine, p: f32) {
-        let n = self.notch;
+        let n = self.island;
         let t = self.target;
         let s = self.scale;
         let cx0 = n.x + n.w * 0.5;
-        let by0 = n.y + n.h; // bottom edge of the notch
+        let by0 = n.y + n.h; // bottom edge of the island
         let r_max = (n.w * 0.09).clamp(16.0 * s, 30.0 * s);
 
         // Phases: bulge (0–0.30), stretch & pinch (0.30–0.42), fall & spread (0.42–1).
@@ -272,7 +272,7 @@ impl DropTransition {
         let _ = self.surface.draw(engine, |c: &Canvas<'_>| {
             c.clear(Rgba::TRANSPARENT);
             if pc <= 0.0 {
-                // Attached drop: a bulb hanging from the notch on a neck that thins.
+                // Attached drop: a bulb hanging from the island on a neck that thins.
                 let r = r_max * (0.35 + 0.65 * pa) * (1.0 - 0.12 * pb);
                 let stretch = r_max * (0.4 * pa + 1.1 * pb);
                 let cy = by0 + r * 0.55 + stretch;
@@ -297,7 +297,7 @@ impl DropTransition {
                 let col = lerp_color(from, to, spread);
                 c.fill_rounded_rect(ccx - w * 0.5, ccy - h * 0.5, w, h, radius, radius, col);
 
-                // What stays on the notch retracts back into it.
+                // What stays on the island retracts back into it.
                 let back = 1.0 - ease_out_cubic(phase(pc, 0.0, 0.35));
                 if back > 0.01 {
                     let rr = r_max * 0.45 * back;
@@ -310,7 +310,7 @@ impl DropTransition {
     }
 }
 
-/// Concave "neck" joining the notch edge (half-width `top_hw` at `top_y`) to
+/// Concave "neck" joining the island edge (half-width `top_hw` at `top_y`) to
 /// the bulb (half-width `bot_hw` at `bot_y`), like surface tension.
 #[allow(clippy::too_many_arguments)]
 fn draw_neck(
@@ -331,7 +331,7 @@ fn draw_neck(
     let mut right = Vec::with_capacity(STEPS + 1);
     for i in 0..=STEPS {
         let u = i as f32 / STEPS as f32;
-        // Width narrows quickly below the notch, then flares into the bulb.
+        // Width narrows quickly below the island, then flares into the bulb.
         let pinch = (u * std::f32::consts::PI).sin() * 0.55;
         let hw = lerp(top_hw, bot_hw, u.powf(0.6)) * (1.0 - pinch * 0.6);
         let cx = lerp(top_cx, bot_cx, u);

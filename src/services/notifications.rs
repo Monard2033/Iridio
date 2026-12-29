@@ -110,7 +110,7 @@ pub fn unread_count(state: &AppState) -> usize {
 /// and falls back seamlessly to UI Automation toast-window capture for unpackaged Win32 runs.
 pub fn spawn(state: AppState) {
     let _ = thread::Builder::new()
-        .name("notch-notifications".into())
+        .name("island-notifications".into())
         .spawn(move || {
             let _com = ComGuard::init_mta();
 
@@ -664,7 +664,7 @@ unsafe fn sample_hicon_dominant_color(hicon: windows::Win32::UI::WindowsAndMessa
     let mut g = (sum_g / weight_sum).clamp(0.0, 1.0);
     let mut b = (sum_b / weight_sum).clamp(0.0, 1.0);
 
-    // Ensure border color is bright enough to pop crisply against dark Notch surfaces
+    // Ensure border color is bright enough to pop crisply against dark Island surfaces
     let max_c = r.max(g).max(b);
     if max_c > 0.01 && max_c < 0.65 {
         let boost = 0.78 / max_c;

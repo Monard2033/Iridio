@@ -19,7 +19,7 @@ pub(super) fn build_general(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) 
     b.group_title("APP BEHAVIOR");
     b.switch_row(
         "Run at startup",
-        "Automatically launch Win11Notch when you sign in to Windows",
+        "Automatically launch Iridio when you sign in to Windows",
         cfg.run_at_startup,
         BoolField::RunAtStartup,
     );
@@ -72,14 +72,14 @@ pub(super) fn build_general(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) 
     b.group_title("CONFIGURATION");
     b.action_row(
         "Config Folder",
-        "Inspect or back up %APPDATA%\\NotchMonard\\config.json",
+        "Inspect or back up %APPDATA%\\Iridio\\config.json",
         "Open Config Folder",
         None,
         Action::OpenConfigFolder,
     );
     b.action_row(
         "Reset Defaults",
-        "Restore all NotchMonard settings to factory defaults",
+        "Restore all Iridio settings to factory defaults",
         "Reset Defaults",
         Some(Rgba::from_hex_alpha(0xEF4444, 0.28)),
         Action::ResetDefaults,
@@ -89,7 +89,7 @@ pub(super) fn build_general(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) 
 pub(super) fn build_appearance(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) {
     let cfg = &snap.cfg;
     // Appearance only holds design values shared by the whole app (Island +
-    // Taskbar). The Notch/Island silhouette, resting state, and sizing live in
+    // Taskbar). The Island silhouette, resting state, and sizing live in
     // the Island section, mirroring how the Taskbar owns its own style.
     b.group_title("GLOBAL DESIGN");
     b.slider_row(
@@ -127,7 +127,7 @@ pub(super) fn build_appearance(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapsho
         .collect();
     b.segmented_row(
         "Colour theme",
-        "Colours of the Taskbar, Notch, Start, previews and menus, in the light or dark variant; with Live wallpaper on it also picks a matching scene",
+        "Colours of the Taskbar, Island, Start, previews and menus, in the light or dark variant; with Live wallpaper on it also picks a matching scene",
         &surfaces,
     );
 
@@ -137,7 +137,7 @@ pub(super) fn build_appearance(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapsho
         .collect();
     b.segmented_row(
         "App theme",
-        "Day or night base for the Taskbar, Notch, Start and Settings; System follows Windows",
+        "Day or night base for the Taskbar, Island, Start and Settings; System follows Windows",
         &bar_themes,
     );
 
@@ -182,10 +182,10 @@ pub(super) fn build_appearance(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapsho
 
 pub(super) fn build_island(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) {
     let cfg = &snap.cfg;
-    b.group_title("NOTCH & ISLAND");
+    b.group_title("ISLAND");
     b.switch_row(
-        "Enable Notch / Dynamic Island",
-        "Turn the top-center NotchMonard Island on or off",
+        "Enable Dynamic Island",
+        "Turn the top-center Iridio Island on or off",
         cfg.island_enabled,
         BoolField::IslandEnabled,
     );
@@ -197,7 +197,7 @@ pub(super) fn build_island(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) {
         .collect();
     b.segmented_row(
         "Shape",
-        "Floating rounded pill or edge-hugging concave notch",
+        "Floating rounded pill or edge-hugging concave cutout",
         &shapes,
     );
 
@@ -265,7 +265,7 @@ pub(super) fn build_island(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) {
     );
     let hover_locked = cfg.taskbar_enabled;
     let hover_sub = if hover_locked {
-        "Inactive while the Win11Notch Taskbar is enabled — disable the Taskbar to use hover-only hiding"
+        "Inactive while the Iridio Taskbar is enabled — disable the Taskbar to use hover-only hiding"
     } else {
         "Desktop: hide until your cursor touches the top edge; fullscreen collapses to the mini pill"
     };
@@ -469,7 +469,7 @@ pub(super) fn build_taskbar(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) 
             .collect();
         b.segmented_row(
             "Style",
-            "Floating rounded pill or edge-hugging concave notch",
+            "Floating rounded pill or edge-hugging concave cutout",
             &styles,
         );
 
@@ -645,9 +645,9 @@ pub(super) fn build_panels(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) {
     for app_name in filter_apps {
         let excluded = cfg.is_notification_app_excluded(&app_name);
         let sub = if excluded {
-            "Excluded — notifications from this app will not appear in Notch"
+            "Excluded — notifications from this app will not appear in Island"
         } else {
-            "Allowed — notifications from this app appear in Notch"
+            "Allowed — notifications from this app appear in Island"
         };
         let btn_label = if excluded { "Allow" } else { "Exclude" };
         b.action_row(
@@ -784,7 +784,7 @@ pub(super) fn build_gaming(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapshot) {
     let cfg = &snap.cfg;
     b.group_title("GAMING SAFETY");
     b.switch_row(
-        "Disable Notch while gaming",
+        "Disable Island while gaming",
         "Hide the Island completely while a fullscreen game is running (prevents accidental hover-open in FPS/mouse games, pauses render loop, and releases the 1ms timer)",
         cfg.disable_island_while_gaming,
         BoolField::DisableIslandWhileGaming,
@@ -1084,7 +1084,7 @@ pub(super) fn build_about(b: &mut UiBuilder<'_, '_>) {
             TextAlign::Center,
         );
         b.c.draw_text(
-            concat!("Win11Notch v", env!("CARGO_PKG_VERSION")),
+            concat!("Iridio v", env!("CARGO_PKG_VERSION")),
             r.x + 96.0 * s,
             r.y + 22.0 * s,
             r.w - 114.0 * s,
@@ -1096,7 +1096,7 @@ pub(super) fn build_about(b: &mut UiBuilder<'_, '_>) {
             TextAlign::Left,
         );
         b.c.draw_text_wrapped(
-            "Fast, ultra-low-RAM native Windows 11 Dynamic Island / Notch + Detachable & Top-Bar-Dockable Taskbar + Desktop Utility Suite.",
+            "Fast, ultra-low-RAM native desktop layer for Windows 11: Dynamic Island, detachable taskbar, live wallpapers and a desktop utility suite.",
             r.x + 96.0 * s,
             r.y + 54.0 * s,
             r.w - 114.0 * s,
@@ -1113,11 +1113,11 @@ pub(super) fn build_about(b: &mut UiBuilder<'_, '_>) {
     b.key_value_row("Runtime Stack", "Pure Rust + Win32");
     b.key_value_row("Graphics Engine", "Direct2D + DirectWrite + WIC");
     b.key_value_row("WebView / Electron", "None (0 MB overhead)");
-    b.key_value_row("Configuration File", "%APPDATA%\\NotchMonard\\config.json");
+    b.key_value_row("Configuration File", "%APPDATA%\\Iridio\\config.json");
 
     b.spacer(8.0);
     b.info_banner(
-        "Inspired by Vorssaint Utils & NotchPixel",
+        "Inspired by Vorssaint Utils & IslandPixel",
         "Crafted for Windows 11 power users who want a silky macOS-inspired Dynamic Island alongside a truly detachable, magnetic-snapping Top Bar Taskbar.",
         Rgba::from_hex(0xA78BFA),
     );

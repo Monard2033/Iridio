@@ -427,7 +427,7 @@ M  src/main.rs
 
     #[test]
     fn extracts_existing_dir_and_walks_up_from_file() {
-        let base = std::env::temp_dir().join("notch_monard_git_ctx_test");
+        let base = std::env::temp_dir().join("iridio_git_ctx_test");
         let _ = fs::create_dir_all(&base);
         let file = base.join("sample.rs");
         fs::write(&file, "// test").expect("write temp file");

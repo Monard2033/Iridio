@@ -379,9 +379,9 @@ pub fn probe_obs_websocket(port: u16) -> bool {
 }
 
 const RUN_SUBKEY: windows::core::PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-const RUN_VALUE_NAME: windows::core::PCWSTR = w!("Win11Notch");
-const LEGACY_RUN_VALUE_NAME: windows::core::PCWSTR = w!("NotchMonard");
-const STARTUP_TASK_NAME: &str = "Win11Notch";
+const RUN_VALUE_NAME: windows::core::PCWSTR = w!("Iridio");
+const LEGACY_RUN_VALUE_NAME: windows::core::PCWSTR = w!("Iridio");
+const STARTUP_TASK_NAME: &str = "Iridio";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn xml_escape(s: &str) -> String {
@@ -511,9 +511,9 @@ fn write_run_registry_fallback(exe_path: &Path) -> Result<(), String> {
     }
 }
 
-/// Enable or disable running Win11Notch immediately at Windows user logon.
+/// Enable or disable running Iridio immediately at Windows user logon.
 ///
-/// Uses a Task Scheduler `LogonTrigger` (`Delay=PT0S`, `Priority=5`) so Win11Notch
+/// Uses a Task Scheduler `LogonTrigger` (`Delay=PT0S`, `Priority=5`) so Iridio
 /// launches as soon as the desktop session initializes instead of waiting ~10s for
 /// Explorer's `CurrentVersion\Run` startup delay; falls back to `HKCU\...\Run` if needed.
 pub fn set_run_at_startup(enabled: bool) -> Result<(), String> {
@@ -527,7 +527,7 @@ pub fn set_run_at_startup(enabled: bool) -> Result<(), String> {
         }
 
         let xml = build_startup_task_xml(&exe_path);
-        let xml_path = std::env::temp_dir().join("Win11Notch_startup_task.xml");
+        let xml_path = std::env::temp_dir().join("Iridio_startup_task.xml");
         let utf16_bytes: Vec<u8> = [0xFFu8, 0xFEu8]
             .into_iter()
             .chain(xml.encode_utf16().flat_map(|u| u.to_le_bytes()))
@@ -564,7 +564,7 @@ pub fn set_run_at_startup(enabled: bool) -> Result<(), String> {
     }
 }
 
-/// Return `true` if either the instant `Win11Notch` Scheduled Task or `HKCU\...\Run\Win11Notch` is present.
+/// Return `true` if either the instant `Iridio` Scheduled Task or `HKCU\...\Run\Iridio` is present.
 pub fn is_run_at_startup_enabled() -> bool {
     if Command::new("schtasks.exe")
         .args(["/Query", "/TN", STARTUP_TASK_NAME])
@@ -600,10 +600,10 @@ mod tests {
 
     #[test]
     fn startup_task_xml_uses_zero_delay_logon_trigger_and_escapes_path() {
-        let xml = build_startup_task_xml(Path::new(r"C:\Program Files\Win11Notch\Win11Notch.exe"));
+        let xml = build_startup_task_xml(Path::new(r"C:\Program Files\Iridio\Iridio.exe"));
         assert!(xml.contains("<Delay>PT0S</Delay>"));
         assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
         assert!(xml.contains("<Priority>5</Priority>"));
-        assert!(xml.contains(r"&quot;C:\Program Files\Win11Notch\Win11Notch.exe&quot;"));
+        assert!(xml.contains(r"&quot;C:\Program Files\Iridio\Iridio.exe&quot;"));
     }
 }

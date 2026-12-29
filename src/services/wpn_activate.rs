@@ -115,7 +115,7 @@ pub struct WpnHistoryNotification {
 }
 
 /// Safely snapshot `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`
-/// (along with `-wal` and `-shm`) into `%TEMP%\NotchMonard_wpn_snap\w.db` so we never
+/// (along with `-wal` and `-shm`) into `%TEMP%\Iridio_wpn_snap\w.db` so we never
 /// lock Windows' live WPN SQLite database.
 fn snapshot_wpn_db() -> Option<PathBuf> {
     let local_app = std::env::var("LOCALAPPDATA").ok()?;
@@ -128,7 +128,7 @@ fn snapshot_wpn_db() -> Option<PathBuf> {
         return None;
     }
 
-    let snap_dir = std::env::temp_dir().join("NotchMonard_wpn_snap");
+    let snap_dir = std::env::temp_dir().join("Iridio_wpn_snap");
     let _ = fs::create_dir_all(&snap_dir);
     let dst_db = snap_dir.join("w.db");
     fs::copy(&src_db, &dst_db).ok()?;
@@ -395,7 +395,7 @@ pub fn load_windows_notification_history(limit: usize) -> Vec<WpnHistoryNotifica
 }
 
 /// Look up the newest matching WPN toast record in `%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`
-/// so clicking a notification in the Notch can invoke its exact `launch` payload / chat ID.
+/// so clicking a notification in the Island can invoke its exact `launch` payload / chat ID.
 pub fn lookup_wpn_activation(
     known_aumid: Option<&str>,
     app_name: &str,
@@ -786,7 +786,7 @@ fn try_focus_running_app(app: &str, title: &str, running_apps: &[RunningApp]) ->
 }
 
 /// Extract a project/workspace folder name from an agent detail string (e.g.
-/// `c:\Users\Monard\.openclaw\workspace\Projects\Tiziana` -> `Some("Tiziana")`).
+/// `c:\Users\User\.openclaw\workspace\Projects\Tiziana` -> `Some("Tiziana")`).
 fn extract_workspace_hint(detail: &str) -> Option<String> {
     let trimmed = detail.trim().trim_matches('"');
     if trimmed.is_empty() {
@@ -1306,7 +1306,7 @@ mod tests {
     #[test]
     fn matches_agent_window_by_source_and_workspace_hint() {
         assert_eq!(
-            extract_workspace_hint(r"c:\Users\Monard\.openclaw\workspace\Projects\Tiziana")
+            extract_workspace_hint(r"c:\Users\User\.openclaw\workspace\Projects\Tiziana")
                 .as_deref(),
             Some("Tiziana")
         );
@@ -1337,7 +1337,7 @@ mod tests {
         assert_eq!(
             find_matching_agent_window(
                 "Antigravity",
-                r"c:\Users\Monard\.openclaw\workspace\Projects\Tiziana",
+                r"c:\Users\User\.openclaw\workspace\Projects\Tiziana",
                 &apps
             ),
             Some(202)

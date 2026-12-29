@@ -8,7 +8,7 @@ use crate::services::virtual_desktop::VirtualDesktopInfo;
 use crate::state::{BackgroundApp, InputLang, NetworkKind, NetworkStatus};
 use crate::theme::{Rgba, SurfacePalette};
 use crate::ui::icons::{draw_icon, IconId};
-use crate::win32::d2d::{Canvas, NotchEdge, TextAlign};
+use crate::win32::d2d::{Canvas, CutoutEdge, TextAlign};
 
 use super::geometry::{
     bar_corner_radius, taskbar_res_scale, HorizDockMetrics, VertDockMetrics, APPS_PANEL_CELL,
@@ -79,27 +79,27 @@ pub(super) fn draw_top_bar(
         let lw = RectF::new(bar.x, bar.y, lw_w, bar.h);
         let rw = RectF::new(rw_x, bar.y, rw_w, bar.h);
         let pill_r = (10.0 * s).min(bar.h * 0.5);
-        if cfg.taskbar_style == IslandShape::Notch {
+        if cfg.taskbar_style == IslandShape::Cutout {
             let sh_r = (8.0 * s).min(bar.h * 0.3);
-            c.fill_notch_path(
+            c.fill_cutout_path(
                 lw.x,
                 lw.y,
                 lw.w,
                 lw.h,
                 sh_r,
                 pill_r,
-                NotchEdge::Top,
+                CutoutEdge::Top,
                 p.bg,
                 Some((1.0, border_col)),
             );
-            c.fill_notch_path(
+            c.fill_cutout_path(
                 rw.x,
                 rw.y,
                 rw.w,
                 rw.h,
                 sh_r,
                 pill_r,
-                NotchEdge::Top,
+                CutoutEdge::Top,
                 p.bg,
                 Some((1.0, border_col)),
             );
@@ -127,7 +127,7 @@ pub(super) fn draw_top_bar(
                 border_col,
             );
         }
-        // Reserved strip below the Top Bar (bar + split margin + notch overhang) is computed in taskbar/mod.rs
+        // Reserved strip below the Top Bar (bar + split margin + island overhang) is computed in taskbar/mod.rs
         regions.push(HitRegion {
             rect: lw,
             target: HitTarget::Background,
@@ -141,7 +141,7 @@ pub(super) fn draw_top_bar(
         (lw, rw)
     } else {
         // Full continuous flush Top Bar spanning left-to-right with 1px crisp bottom hairline
-        draw_bar_shell(c, cfg, p, bar, radius, NotchEdge::Top, border_col);
+        draw_bar_shell(c, cfg, p, bar, radius, CutoutEdge::Top, border_col);
         regions.push(HitRegion {
             rect: bar,
             target: HitTarget::Background,
@@ -492,7 +492,7 @@ pub(super) fn draw_horizontal_dock(
             border_col,
         );
     } else {
-        draw_bar_shell(c, cfg, p, bar, radius, NotchEdge::Bottom, border_col);
+        draw_bar_shell(c, cfg, p, bar, radius, CutoutEdge::Bottom, border_col);
     }
 
     regions.push(HitRegion {
@@ -822,9 +822,9 @@ pub(super) fn draw_vertical_dock(
         );
     } else {
         let edge = if is_right {
-            NotchEdge::Right
+            CutoutEdge::Right
         } else {
-            NotchEdge::Left
+            CutoutEdge::Left
         };
         draw_bar_shell(c, cfg, p, bar, radius, edge, border_col);
     }
@@ -1127,7 +1127,7 @@ fn draw_bar_shell(
     p: &SurfacePalette,
     rect: RectF,
     radius: f32,
-    edge: NotchEdge,
+    edge: CutoutEdge,
     border: Rgba,
 ) {
     if cfg.taskbar_style == IslandShape::Island {
@@ -1147,16 +1147,16 @@ fn draw_bar_shell(
         return;
     }
 
-    // Edge-hugging concave Notch silhouette
+    // Edge-hugging concave Island silhouette
     let sh_r = 10.0;
     let r = radius.max(6.0);
     match edge {
-        NotchEdge::Top => {
+        CutoutEdge::Top => {
             c.fill_rect(rect.x, rect.y, rect.w, rect.h, p.bg);
             c.fill_rect(rect.x, rect.y + rect.h - 1.0, rect.w, 1.0, border);
         }
-        NotchEdge::Bottom | NotchEdge::Left | NotchEdge::Right => {
-            c.fill_notch_path(
+        CutoutEdge::Bottom | CutoutEdge::Left | CutoutEdge::Right => {
+            c.fill_cutout_path(
                 rect.x,
                 rect.y,
                 rect.w,
@@ -1354,7 +1354,7 @@ fn draw_app_slot(
         );
     }
 
-    // NotchPixel-style pill indicator: bright white for active foreground, soft dim grey for running background
+    // IslandPixel-style pill indicator: bright white for active foreground, soft dim grey for running background
     if app.is_running {
         let ind_col = if app.is_active {
             Rgba::WHITE

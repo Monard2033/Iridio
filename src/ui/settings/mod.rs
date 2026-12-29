@@ -279,8 +279,8 @@ impl SettingsSection {
     pub(super) fn subtitle(self) -> &'static str {
         match self {
             Self::General => "App behavior, multi-display layout, accessibility, hotkeys, and configuration",
-            Self::Appearance => "Global design shared by Notch and Island: corners, font, surface material, theme, and motion",
-            Self::Island => "Notch shape, resting state, behavior, fullscreen hiding, and Now Playing",
+            Self::Appearance => "Global design shared by the Island: corners, font, surface material, theme, and motion",
+            Self::Island => "Island shape, resting state, behavior, fullscreen hiding, and Now Playing",
             Self::Taskbar => "Detachable & top-bar dockable taskbar placement and desktop behavior",
             Self::Panels => "Notifications, Files Shelf, Send to Phone, Clipboard, and Downloads",
             Self::HudsAudio => "On-screen Volume & Brightness HUDs and live audio controls",
@@ -288,7 +288,7 @@ impl SettingsSection {
             Self::Streaming => "Capture exclusion privacy and OBS Studio WebSocket integration",
             Self::AiAgents => "Live AI coding agent hooks and completion alerts",
             Self::Utilities => "Vorssaint-style quick desktop utilities and live workspace stats",
-            Self::About => "Win11Notch architecture, version, and acknowledgments",
+            Self::About => "Iridio architecture, version, and acknowledgments",
         }
     }
 
@@ -523,11 +523,11 @@ struct SettingsInner {
     local_dirty: bool,
     last_light_theme: Option<bool>,
     last_monitor_key: Option<(i32, i32, i32, u32)>,
-    /// Water-drop opening transition from the notch (while running).
+    /// Water-drop opening transition from the island (while running).
     drop: Option<drop::DropTransition>,
 }
 
-/// Native dark Windows 11 Settings Window for NotchMonard.
+/// Native dark Windows 11 Settings Window for Iridio.
 pub struct SettingsWindow {
     inner: Rc<RefCell<SettingsInner>>,
 }
@@ -554,8 +554,8 @@ impl SettingsWindow {
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
-                w!("NotchMonardSettingsClass"),
-                w!("Win11Notch Settings"),
+                w!("IridioSettingsClass"),
+                w!("Iridio Settings"),
                 WS_OVERLAPPEDWINDOW,
                 x,
                 y,
@@ -682,13 +682,13 @@ impl SettingsWindow {
                 return false;
             }
         }
-        let notch_pal = crate::theme::SurfacePalette::for_config(&cfg);
-        let from = notch_pal.bg.with_alpha(notch_pal.bg.a.max(0.94));
+        let island_pal = crate::theme::SurfacePalette::for_config(&cfg);
+        let from = island_pal.bg.with_alpha(island_pal.bg.a.max(0.94));
         let to = SettingsPalette::new(crate::theme::theme_is_light(&cfg))
             .bg_app
             .with_alpha(1.0);
         let scale = dpi::monitor_from_window(inner.hwnd).dpi as f32 / 96.0;
-        let notch = drop::RectF {
+        let island = drop::RectF {
             x: origin[0],
             y: origin[1],
             w: origin[2],
@@ -696,7 +696,7 @@ impl SettingsWindow {
         };
         let target = drop::RectF::from_rect(&wr);
         let engine = inner.engine.clone();
-        inner.drop = drop::DropTransition::start(&engine, notch, target, from, to, scale);
+        inner.drop = drop::DropTransition::start(&engine, island, target, from, to, scale);
         inner.drop.is_some()
     }
 
@@ -713,7 +713,7 @@ impl SettingsWindow {
                 return;
             };
             if let Some(o) = live_origin {
-                d.set_notch(drop::RectF {
+                d.set_island(drop::RectF {
                     x: o[0],
                     y: o[1],
                     w: o[2],
@@ -1704,7 +1704,7 @@ impl SettingsInner {
                     let _ = s.config.save();
                     s.push_notice(
                         "Settings Reset",
-                        "Restored NotchMonard defaults",
+                        "Restored Iridio defaults",
                         None,
                         NoticeKind::Info,
                     );
@@ -1892,7 +1892,7 @@ fn register_settings_class() -> windows::core::Result<()> {
             lpfnWndProc: Some(settings_wndproc),
             hInstance: hinstance.into(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: w!("NotchMonardSettingsClass"),
+            lpszClassName: w!("IridioSettingsClass"),
             ..Default::default()
         };
         let _ = RegisterClassExW(&wc);

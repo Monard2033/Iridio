@@ -136,7 +136,7 @@ fn run_loop(state: AppState) {
     let mut prev_sizes: std::collections::HashMap<String, (u64, std::time::Instant)> =
         std::collections::HashMap::new();
     loop {
-        // Poll fast while something is downloading so the notch Live Activity stays live.
+        // Poll fast while something is downloading so the island Live Activity stays live.
         let active = state
             .lock()
             .map(|s| s.downloads.iter().any(|d| d.in_progress))

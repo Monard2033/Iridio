@@ -74,7 +74,7 @@ pub fn default_snippets() -> Vec<Snippet> {
     ]
 }
 
-/// Load snippets from `%APPDATA%\NotchMonard\snippets.json`.
+/// Load snippets from `%APPDATA%\Iridio\snippets.json`.
 /// Creates and persists the default snippet set if the file does not yet exist.
 pub fn load_snippets() -> Vec<Snippet> {
     let path = snippets_path();
@@ -93,7 +93,7 @@ pub fn load_snippets() -> Vec<Snippet> {
     }
 }
 
-/// Atomically save snippets to `%APPDATA%\NotchMonard\snippets.json`.
+/// Atomically save snippets to `%APPDATA%\Iridio\snippets.json`.
 pub fn save_snippets(snippets: &[Snippet]) -> io::Result<()> {
     let dir = AppConfig::config_dir();
     fs::create_dir_all(&dir)?;

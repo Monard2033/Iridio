@@ -28,7 +28,7 @@ fn ensure_window_class(hinstance: HINSTANCE) {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(overlay_wnd_proc),
             hInstance: hinstance,
-            lpszClassName: w!("NotchMonard_GamerOverlay"),
+            lpszClassName: w!("Iridio_GamerOverlay"),
             ..Default::default()
         };
         let _ = RegisterClassExW(&wc);
@@ -78,8 +78,8 @@ impl GamerOverlayWindow {
         let hwnd = unsafe {
             CreateWindowExW(
                 ex_style,
-                w!("NotchMonard_GamerOverlay"),
-                w!("NotchMonard Telemetry"),
+                w!("Iridio_GamerOverlay"),
+                w!("Iridio Telemetry"),
                 WS_POPUP,
                 0,
                 0,

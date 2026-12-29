@@ -57,7 +57,7 @@ use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 use crate::theme::Rgba;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotchEdge {
+pub enum CutoutEdge {
     Top,
     Bottom,
     Left,
@@ -1330,7 +1330,7 @@ impl<'a> Canvas<'a> {
         self.fill_rounded_rect(x, y, w, h, r, r, color);
     }
 
-    /// Draw NotchPixel's signature dot-waveform media scrubber across `(x, y, w, h)`.
+    /// Draw IslandPixel's signature dot-waveform media scrubber across `(x, y, w, h)`.
     /// `samples` are normalized `0.0..=1.0` amplitudes; `progress` is `0.0..=1.0`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_dot_waveform_scrubber(
@@ -1429,12 +1429,12 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Build a MacBook-style concave-shoulder cubic Bezier notch geometry anchored to `edge`.
+    /// Build a MacBook-style concave-shoulder cubic Bezier island geometry anchored to `edge`.
     /// When `closed_fill` is `true`, includes the straight seam along `edge` and closes the figure
     /// (for fills and clips). When `closed_fill` is `false`, omits the `v = 0` seam and leaves the
     /// path open so border strokes draw only left/bottom/right edges (no line along `top: 0`).
     #[allow(clippy::too_many_arguments)]
-    fn build_notch_path_ex(
+    fn build_cutout_path_ex(
         &self,
         x: f32,
         y: f32,
@@ -1442,7 +1442,7 @@ impl<'a> Canvas<'a> {
         h: f32,
         shoulder_r: f32,
         bottom_r: f32,
-        edge: NotchEdge,
+        edge: CutoutEdge,
         closed_fill: bool,
     ) -> Option<ID2D1PathGeometry> {
         if w <= 2.0 || h <= 2.0 {
@@ -1452,8 +1452,8 @@ impl<'a> Canvas<'a> {
         const K: f32 = 0.552_284_8;
 
         let (span, depth) = match edge {
-            NotchEdge::Top | NotchEdge::Bottom => (w, h),
-            NotchEdge::Left | NotchEdge::Right => (h, w),
+            CutoutEdge::Top | CutoutEdge::Bottom => (w, h),
+            CutoutEdge::Left | CutoutEdge::Right => (h, w),
         };
 
         let sr = shoulder_r.max(0.0).min(span * 0.25).min(depth * 0.45);
@@ -1465,13 +1465,13 @@ impl<'a> Canvas<'a> {
 
         let map_pt = |u: f32, v: f32| -> D2D_POINT_2F {
             match edge {
-                NotchEdge::Top => D2D_POINT_2F { x: x + u, y: y + v },
-                NotchEdge::Bottom => D2D_POINT_2F {
+                CutoutEdge::Top => D2D_POINT_2F { x: x + u, y: y + v },
+                CutoutEdge::Bottom => D2D_POINT_2F {
                     x: x + u,
                     y: y + h - v,
                 },
-                NotchEdge::Left => D2D_POINT_2F { x: x + v, y: y + u },
-                NotchEdge::Right => D2D_POINT_2F {
+                CutoutEdge::Left => D2D_POINT_2F { x: x + v, y: y + u },
+                CutoutEdge::Right => D2D_POINT_2F {
                     x: x + w - v,
                     y: y + u,
                 },
@@ -1512,7 +1512,7 @@ impl<'a> Canvas<'a> {
                 });
             }
 
-            // Outer flat edge across bottom of notch
+            // Outer flat edge across bottom of island
             sink.AddLine(map_pt(sr + br, depth));
 
             // Outer-left convex rounded corner
@@ -1547,7 +1547,7 @@ impl<'a> Canvas<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn build_notch_path(
+    fn build_cutout_path(
         &self,
         x: f32,
         y: f32,
@@ -1555,14 +1555,14 @@ impl<'a> Canvas<'a> {
         h: f32,
         shoulder_r: f32,
         bottom_r: f32,
-        edge: NotchEdge,
+        edge: CutoutEdge,
     ) -> Option<ID2D1PathGeometry> {
-        self.build_notch_path_ex(x, y, w, h, shoulder_r, bottom_r, edge, true)
+        self.build_cutout_path_ex(x, y, w, h, shoulder_r, bottom_r, edge, true)
     }
 
-    /// Draw a silky MacBook-style concave-shoulder cubic Bezier notch silhouette anchored to `edge`.
+    /// Draw a silky MacBook-style concave-shoulder cubic Bezier island silhouette anchored to `edge`.
     #[allow(clippy::too_many_arguments)]
-    pub fn fill_notch_path(
+    pub fn fill_cutout_path(
         &self,
         x: f32,
         y: f32,
@@ -1570,14 +1570,14 @@ impl<'a> Canvas<'a> {
         h: f32,
         shoulder_r: f32,
         bottom_r: f32,
-        edge: NotchEdge,
+        edge: CutoutEdge,
         fill: Rgba,
         border: Option<(f32, Rgba)>,
     ) {
         unsafe {
             if fill.a > 0.001 {
                 if let Some(fill_geom) =
-                    self.build_notch_path_ex(x, y, w, h, shoulder_r, bottom_r, edge, true)
+                    self.build_cutout_path_ex(x, y, w, h, shoulder_r, bottom_r, edge, true)
                 {
                     if let Some(fill_brush) = self.solid_brush(fill) {
                         self.rt.FillGeometry(&fill_geom, &fill_brush, None);
@@ -1587,7 +1587,7 @@ impl<'a> Canvas<'a> {
             if let Some((stroke_w, border_col)) = border {
                 if stroke_w > 0.0 && border_col.a > 0.001 {
                     if let Some(stroke_geom) =
-                        self.build_notch_path_ex(x, y, w, h, shoulder_r, bottom_r, edge, false)
+                        self.build_cutout_path_ex(x, y, w, h, shoulder_r, bottom_r, edge, false)
                     {
                         if let Some(stroke_brush) = self.solid_brush(border_col) {
                             self.rt
@@ -2102,9 +2102,9 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Push a geometric mask layer clip matching the concave-shoulder notch silhouette.
+    /// Push a geometric mask layer clip matching the concave-shoulder island silhouette.
     #[allow(clippy::too_many_arguments)]
-    pub fn push_notch_clip(
+    pub fn push_cutout_clip(
         &self,
         x: f32,
         y: f32,
@@ -2112,9 +2112,9 @@ impl<'a> Canvas<'a> {
         h: f32,
         shoulder_r: f32,
         bottom_r: f32,
-        edge: NotchEdge,
+        edge: CutoutEdge,
     ) -> bool {
-        let Some(path) = self.build_notch_path(x, y, w, h, shoulder_r, bottom_r, edge) else {
+        let Some(path) = self.build_cutout_path(x, y, w, h, shoulder_r, bottom_r, edge) else {
             return false;
         };
         let Ok(geom) = path.cast::<ID2D1Geometry>() else {
@@ -2213,7 +2213,7 @@ pub fn extract_dominant_color(rgba: &[u8]) -> Rgba {
 }
 
 /// Extract 4 quadrant-sampled vibrant colors from straight-alpha RGBA8 album art for
-/// NotchPixel-style multi-color aurora background streaks.
+/// IslandPixel-style multi-color aurora background streaks.
 pub fn extract_album_palette(w: u32, h: u32, rgba: &[u8]) -> [Rgba; 4] {
     let dom = extract_dominant_color(rgba);
     if w < 2 || h < 2 || rgba.len() < (w as usize) * (h as usize) * 4 {

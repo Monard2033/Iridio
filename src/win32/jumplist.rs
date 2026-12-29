@@ -1,7 +1,7 @@
 //! Read an app's Jump List (the native taskbar's right-click menu) from
 //! `%APPDATA%\Microsoft\Windows\Recent\CustomDestinations\*.customDestinations-ms`.
 //!
-//! The native taskbar is disabled while NotchMonard replaces it, so it cannot
+//! The native taskbar is disabled while Iridio replaces it, so it cannot
 //! show jump lists itself; these files hold what an app published through
 //! `ICustomDestinationList`: its Tasks ("New window", "New private window")
 //! and custom categories (Brave/Chrome "Recently closed", "Most visited").
@@ -920,28 +920,28 @@ mod tests {
     fn dedupe_resume_items_removes_case_and_slash_duplicates() {
         let items = vec![
             sample_item(
-                "NotchMonard",
-                r"C:\Users\Monard\Documents\NotchMonard\",
+                "Iridio",
+                r"C:\Users\User\Documents\Iridio\",
                 "",
                 true,
             ),
             sample_item(
-                "NotchMonard",
-                "c:/users/monard/documents/notchmonard",
+                "Iridio",
+                "c:/users/user/documents/iridio",
                 "",
                 true,
             ),
             sample_item(
-                "NotchMonard",
-                r#""C:\Users\Monard\Documents\NotchMonard""#,
+                "Iridio",
+                r#""C:\Users\User\Documents\Iridio""#,
                 "",
                 true,
             ),
-            sample_item("Downloads", r"C:\Users\Monard\Downloads", "", true),
+            sample_item("Downloads", r"C:\Users\User\Downloads", "", true),
         ];
         let deduped = dedupe_resume_items(items, 10);
         assert_eq!(deduped.len(), 2);
-        assert_eq!(deduped[0].title, "NotchMonard");
+        assert_eq!(deduped[0].title, "Iridio");
         assert_eq!(deduped[1].title, "Downloads");
     }
 
@@ -983,7 +983,7 @@ mod tests {
     #[test]
     fn dedupe_resume_items_skips_empty_and_respects_max_items() {
         let items = vec![
-            sample_item("", r"C:\Users\Monard\Docs", "", true),
+            sample_item("", r"C:\Users\User\Docs", "", true),
             sample_item("NoPath", "   ", "", true),
             sample_item("One", r"C:\One", "", true),
             sample_item("Two", r"C:\Two", "", true),
@@ -1004,11 +1004,11 @@ mod tests {
             &temps
         ));
         assert!(is_excluded_folder_with_temps(
-            r"C:\Users\Monard\AppData\Local\Temp",
+            r"C:\Users\User\AppData\Local\Temp",
             &temps
         ));
         assert!(is_excluded_folder_with_temps(
-            r"C:\Users\Monard\AppData\Roaming\Microsoft",
+            r"C:\Users\User\AppData\Roaming\Microsoft",
             &temps
         ));
         assert!(is_excluded_folder_with_temps(r"C:\Windows\Temp", &temps));
@@ -1018,7 +1018,7 @@ mod tests {
             &temps
         ));
         assert!(!is_excluded_folder_with_temps(
-            r"C:\Users\Monard\Documents\NotchMonard",
+            r"C:\Users\User\Documents\Iridio",
             &temps
         ));
         assert!(!is_excluded_folder_with_temps(r"D:\Projects\Rust", &temps));
@@ -1027,8 +1027,8 @@ mod tests {
     #[test]
     fn folder_title_and_subtitle_formats_parent() {
         assert_eq!(
-            folder_title_and_subtitle(Path::new(r"C:\Users\Monard\Documents\NotchMonard")),
-            ("NotchMonard".to_string(), "Folder · Documents".to_string())
+            folder_title_and_subtitle(Path::new(r"C:\Users\User\Documents\Iridio")),
+            ("Iridio".to_string(), "Folder · Documents".to_string())
         );
         assert_eq!(
             folder_title_and_subtitle(Path::new(r"C:\Projects")),
@@ -1047,7 +1047,7 @@ mod tests {
         for exe in [
             r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
             r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-            r"C:\Users\Monard\AppData\Roaming\Telegram Desktop\Telegram.exe",
+            r"C:\Users\User\AppData\Roaming\Telegram Desktop\Telegram.exe",
         ] {
             let cats = jump_list_for_exe(exe);
             eprintln!("== {exe}");

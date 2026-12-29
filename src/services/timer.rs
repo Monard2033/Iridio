@@ -179,7 +179,7 @@ fn run_loop(state: AppState) {
                         let when = a.short_label(now_local);
                         let late_min = (now_ms - a.at_ms) / 60_000;
                         let body = if late_min >= 2 {
-                            format!("Missed while NotchMonard was off ({when})")
+                            format!("Missed while Iridio was off ({when})")
                         } else if a.label.trim().is_empty() {
                             "Your alarm is ringing".to_string()
                         } else {

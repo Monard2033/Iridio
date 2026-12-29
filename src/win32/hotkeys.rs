@@ -86,7 +86,7 @@ const HOTKEY_SPECS: &[HotkeySpec] = &[
     },
 ];
 
-/// RAII guard that registers NotchMonard's global hotkeys on `hwnd` and automatically
+/// RAII guard that registers Iridio's global hotkeys on `hwnd` and automatically
 /// unregisters all successfully registered hotkeys on drop.
 pub struct HotkeyGuard {
     hwnd: HWND,
@@ -94,7 +94,7 @@ pub struct HotkeyGuard {
 }
 
 impl HotkeyGuard {
-    /// Register all NotchMonard global hotkeys on the given window.
+    /// Register all Iridio global hotkeys on the given window.
     /// Individual failures (e.g. conflict with another app) are skipped gracefully.
     pub fn register(hwnd: HWND) -> Self {
         let mut registered_ids = Vec::with_capacity(HOTKEY_SPECS.len());
@@ -139,7 +139,7 @@ impl Drop for HotkeyGuard {
     }
 }
 
-/// Register all NotchMonard global hotkeys directly without an RAII guard.
+/// Register all Iridio global hotkeys directly without an RAII guard.
 pub fn register_hotkeys(hwnd: HWND) -> Vec<i32> {
     let mut ids = Vec::with_capacity(HOTKEY_SPECS.len());
     if hwnd.0.is_null() {
@@ -155,7 +155,7 @@ pub fn register_hotkeys(hwnd: HWND) -> Vec<i32> {
     ids
 }
 
-/// Unregister all NotchMonard global hotkeys from `hwnd`.
+/// Unregister all Iridio global hotkeys from `hwnd`.
 pub fn unregister_hotkeys(hwnd: HWND) {
     if hwnd.0.is_null() {
         return;

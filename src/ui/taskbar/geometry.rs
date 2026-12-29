@@ -34,7 +34,7 @@ impl HorizDockMetrics {
     pub(super) fn from_height(cfg: &AppConfig, bar_h: f32) -> Self {
         let detached = cfg.taskbar_position == TaskbarPosition::Detached;
         let t = ((bar_h - 35.0) / 65.0).clamp(0.0, 1.0);
-        let pad_x = if !detached && cfg.taskbar_style == IslandShape::Notch {
+        let pad_x = if !detached && cfg.taskbar_style == IslandShape::Cutout {
             16.0 + t * 8.0
         } else {
             10.0 + t * 8.0
@@ -84,7 +84,7 @@ impl VertDockMetrics {
     pub(super) fn from_width(cfg: &AppConfig, bar_w: f32) -> Self {
         let detached = cfg.taskbar_position == TaskbarPosition::Detached;
         let t = ((bar_w - 36.0) / 64.0).clamp(0.0, 1.0);
-        let pad_y = if !detached && cfg.taskbar_style == IslandShape::Notch {
+        let pad_y = if !detached && cfg.taskbar_style == IslandShape::Cutout {
             14.0 + t * 6.0
         } else {
             10.0 + t * 4.0
@@ -228,8 +228,8 @@ pub(super) fn work_area_drifted(
     }
     // Any intrusion into the reserved strip counts as drift (even 1-2px):
     // Explorer re-applies the hidden native taskbar's 48-logical-px strip,
-    // which at 125% is exactly 2px short of our bar + notch overhang, so a
-    // symmetric tolerance let maximized apps (AnyDesk) sit under the notch.
+    // which at 125% is exactly 2px short of our bar + island overhang, so a
+    // symmetric tolerance let maximized apps (AnyDesk) sit under the island.
     // Over-reservation keeps a small tolerance to avoid rounding loops.
     match pos {
         TaskbarPosition::Top => rc_work.top < top_target || rc_work.top - top_target > 2,
@@ -354,7 +354,7 @@ pub(super) fn compute_window_geometry(
     apps_panel_extra: f32,
     vdesktop_count: usize,
 ) -> (i32, i32, u32, u32, RectF, bool) {
-    let is_notch = cfg.taskbar_style == IslandShape::Notch;
+    let is_cutout = cfg.taskbar_style == IslandShape::Cutout;
     let panel_extra = if apps_panel_extra > 0.0 && apps_panel_supported(cfg) {
         // Attached directly under/above the bar so the cursor never crosses a
         // transparent gap (which would fire WM_MOUSELEAVE and close the flyout).
@@ -401,11 +401,11 @@ pub(super) fn compute_window_geometry(
                 bar_h,
                 vdesktop_count,
             );
-            let max_w = (primary.width() - if is_notch { 0 } else { 16 }).max(480) as f32;
+            let max_w = (primary.width() - if is_cutout { 0 } else { 16 }).max(480) as f32;
             let bar_w = desired_w.min(max_w);
             let win_w = bar_w.ceil() as u32;
             let win_h = (bar_h + expanded_margin).ceil() as u32;
-            let edge_gap = if is_notch {
+            let edge_gap = if is_cutout {
                 0
             } else {
                 (6.0 * s).round() as i32
@@ -427,11 +427,11 @@ pub(super) fn compute_window_geometry(
             let bar_w = custom_w;
             let desired_h =
                 estimate_vertical_dock_height(cfg, apps.len(), media_has_session, false, bar_w);
-            let max_h = (primary.height() - if is_notch { 0 } else { 16 }).max(320) as f32;
+            let max_h = (primary.height() - if is_cutout { 0 } else { 16 }).max(320) as f32;
             let bar_h = desired_h.min(max_h);
             let win_w = (bar_w + margin_h).ceil() as u32;
             let win_h = bar_h.ceil() as u32;
-            let edge_gap = if is_notch {
+            let edge_gap = if is_cutout {
                 0
             } else {
                 (6.0 * s).round() as i32
@@ -446,11 +446,11 @@ pub(super) fn compute_window_geometry(
             let bar_w = custom_w;
             let desired_h =
                 estimate_vertical_dock_height(cfg, apps.len(), media_has_session, false, bar_w);
-            let max_h = (primary.height() - if is_notch { 0 } else { 16 }).max(320) as f32;
+            let max_h = (primary.height() - if is_cutout { 0 } else { 16 }).max(320) as f32;
             let bar_h = desired_h.min(max_h);
             let win_w = (bar_w + margin_h).ceil() as u32;
             let win_h = bar_h.ceil() as u32;
-            let edge_gap = if is_notch {
+            let edge_gap = if is_cutout {
                 0
             } else {
                 (6.0 * s).round() as i32

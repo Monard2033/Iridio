@@ -78,7 +78,7 @@ pub(super) const HWHEEL_STEP_THRESHOLD: i32 = 120;
 pub(super) const HWHEEL_COOLDOWN_MS: u64 = 180;
 const CALENDAR_FOCUS_GRACE_MS: u128 = 120;
 pub(super) const PREVIEW_DEBOUNCE_MS: u64 = 180;
-pub(super) const SPLIT_GAP_W: f32 = 241.0; // gap between wings around the notch; was 264 (~50% less free space)
+pub(super) const SPLIT_GAP_W: f32 = 241.0; // gap between wings around the island; was 264 (~50% less free space)
 pub(super) const TOOLTIP_MARGIN_V: f32 = 152.0;
 pub(super) const TOOLTIP_MARGIN_H: f32 = 230.0;
 
@@ -288,7 +288,7 @@ struct ShellFlyout {
     restore_to: isize,
 }
 
-/// Detachable & Top-Bar-Dockable NotchMonard Taskbar window.
+/// Detachable & Top-Bar-Dockable Iridio Taskbar window.
 pub struct TaskbarWindow {
     inner: Rc<RefCell<TaskbarInner>>,
 }
@@ -315,8 +315,8 @@ impl TaskbarWindow {
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                w!("NotchMonardTaskbarClass"),
-                w!("NotchMonard Taskbar"),
+                w!("IridioTaskbarClass"),
+                w!("Iridio Taskbar"),
                 WS_POPUP,
                 0,
                 0,
@@ -923,7 +923,7 @@ impl TaskbarWindow {
 
                 // Primary display: windows maximized *after* the last reserve (or apps
                 // that compute their own maximized rect) were never re-checked, so
-                // they could sit under the bar/notch. Same throttled watchdog as the
+                // they could sit under the bar/island. Same throttled watchdog as the
                 // secondary path; windows already in place cost one EnumWindows pass.
                 if exact_work
                     && !need_reserve
@@ -2754,7 +2754,7 @@ fn register_taskbar_class() -> windows::core::Result<()> {
             lpfnWndProc: Some(taskbar_wndproc),
             hInstance: hinstance.into(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: w!("NotchMonardTaskbarClass"),
+            lpszClassName: w!("IridioTaskbarClass"),
             ..Default::default()
         };
         let _ = RegisterClassExW(&wc);
@@ -2880,9 +2880,9 @@ unsafe extern "system" fn taskbar_wndproc(
 
 /// Reserved top work-area height in physical pixels for a top-docked taskbar.
 ///
-/// Accounts for the resting Island/Notch pill overhang (`hh + 7` logical px in
+/// Accounts for the resting Island pill overhang (`hh + 7` logical px in
 /// `island::mod::compute_target_logical_size`) regardless of whether `shape` is
-/// `IslandShape::Island` or `IslandShape::Notch`, plus `distance_from_top` when
+/// `IslandShape::Island` or `IslandShape::Cutout`, plus `distance_from_top` when
 /// floating in `IslandShape::Island` mode, so maximized windows never slide
 /// underneath the pill after the work-area clamp watchdog ticks.
 fn top_reserved_thickness(cfg: &AppConfig, dpi_s: f32) -> i32 {
@@ -3044,8 +3044,8 @@ impl CalendarPopup {
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
-                w!("NotchMonardCalendarPopupClass"),
-                w!("NotchMonard Calendar"),
+                w!("IridioCalendarPopupClass"),
+                w!("Iridio Calendar"),
                 WS_POPUP,
                 0,
                 0,
@@ -3412,7 +3412,7 @@ fn register_calendar_popup_class() -> windows::core::Result<()> {
             lpfnWndProc: Some(calendar_popup_wndproc),
             hInstance: hinstance.into(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: w!("NotchMonardCalendarPopupClass"),
+            lpszClassName: w!("IridioCalendarPopupClass"),
             ..Default::default()
         };
         let _ = RegisterClassExW(&wc);
@@ -3757,7 +3757,7 @@ mod stable_order_tests {
     }
 
     #[test]
-    fn top_reserved_thickness_covers_island_and_notch_overhang() {
+    fn top_reserved_thickness_covers_island_and_cutout_overhang() {
         let mut cfg = AppConfig::default();
         cfg.taskbar_position = TaskbarPosition::Top;
         cfg.taskbar_layout = TaskbarLayout::Split;
@@ -3774,8 +3774,8 @@ mod stable_order_tests {
         cfg.distance_from_top = 6;
         assert_eq!(top_reserved_thickness(&cfg, 1.0), 54);
 
-        // Notch shape ignores distance_from_top
-        cfg.shape = crate::config::IslandShape::Notch;
+        // Island shape ignores distance_from_top
+        cfg.shape = crate::config::IslandShape::Cutout;
         assert_eq!(top_reserved_thickness(&cfg, 1.0), 48);
 
         // Island disabled reserves only bar + split margin
