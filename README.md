@@ -91,7 +91,7 @@ Check server health via `GET http://127.0.0.1:47824/health`.
 
 Pre-built Windows x64 packages are published on [GitHub Releases](https://github.com/Monard2033/Iridio/releases):
 - **Windows Installer (Recommended):** **`Iridio-<version>-Setup.exe`** installs into `C:\Program Files\Iridio\` alongside all bundled `assets\fonts\` (Geist, Inter, Manrope, Noto Sans, Nunito, Roboto), documentation (`README.md`, `LICENSE`, `PRIVACY.md`, `SECURITY.md`), optional Start Menu / Desktop shortcuts, and graceful upgrade/uninstall cleanup.
-- **Portable ZIP:** **`Iridio-v<version>-win64.zip`** includes `Iridio.exe`, bundled fonts, and docs to extract and run anywhere.
+- **Portable ZIP:** **`Iridio-<version>-win64.zip`** includes `Iridio.exe`, bundled fonts, and docs to extract and run anywhere.
 
 ## Code Signing Policy & Privacy
 

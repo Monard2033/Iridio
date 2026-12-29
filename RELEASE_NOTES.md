@@ -1,4 +1,4 @@
-## Iridio v0.8.6
+## Iridio v0.8.7
 
 Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**, **Detachable & Top-Bar-Dockable Taskbar**, **Live Wallpapers** and **Desktop Utility Suite** built in pure Rust + Win32 + Direct2D/DirectWrite.
 
@@ -6,9 +6,9 @@ Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**,
 
 ---
 
-### What's New in v0.8.6
+### What's New in v0.8.7
 
-Sixteen changes since v0.7.0, one version step each (the patch number rolls over after 9):
+Seventeen changes since v0.7.0, one version step each (the patch number rolls over after 9):
 
 - **0.7.1 · Fix:** clicked agent, call and notification windows come to the front.
 - **0.7.2 · Manual alarms** in the island Timer tab.
@@ -30,6 +30,7 @@ The last five ship together in one commit:
 - **0.8.4 · Fix:** the taskbar window preview no longer reopens and pulses after it auto-hides; it opens only while the cursor is on the app button.
 - **0.8.5 · New name: Iridio.** The app, binary (`Iridio.exe`), installer, data folder (`%APPDATA%\Iridio`), autostart entry and CI artifacts now use the Iridio name; the cutout shape option is now called *Cutout*. On first start Iridio moves the data, settings, autostart and AI-agent hooks saved under the previous name, and the installer removes the previous install.
 - **0.8.6 · Fix:** when Windows' notification listener fails (e.g. "Attempt to write a readonly database" from a stuck notification service), the Island still gets new notifications from the Notification Center database and on-screen toasts, and returns to the listener once it works again. Each start writes the listener state to `%TEMP%\Iridio_notifications.log`.
+- **0.8.7 · Release files:** every download is named `Iridio-<version>-...` without the `v` (`Iridio-0.8.7-win64.zip` next to `Iridio-0.8.7-Setup.exe`).
 - **Releases:** a push to `main` with a new version in `Cargo.toml` now builds and publishes that release (and its tag) automatically.
 
 ### Previous Highlights (v0.7.0)
