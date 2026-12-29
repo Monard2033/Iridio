@@ -13,13 +13,16 @@ use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    BOOL, COLORREF, D2DERR_RECREATE_TARGET, HWND, LPARAM, LRESULT, RECT, WPARAM,
+    BOOL, CloseHandle, COLORREF, D2DERR_RECREATE_TARGET, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{RedrawWindow, ValidateRect, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RDW_UPDATENOW};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::{
+    CreateWaitableTimerExW, GetCurrentProcessId, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+    INFINITE, TIMER_ALL_ACCESS,
+};
 use windows::Win32::UI::Shell::{
     SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
@@ -43,6 +46,8 @@ use crate::win32::gpu_scene::{GpuRenderer, GpuScene, Params};
 
 /// The soft scene layer is drawn at 1/LAYER_DIV of the monitor size.
 const LAYER_DIV: u32 = 4;
+/// Shader scenes are soft enough to draw at a sixth of the resolution (a quarter of the GPU time at 60 fps).
+const GPU_LAYER_DIV: u32 = 6;
 const CHECK_EVERY: Duration = Duration::from_millis(750);
 
 pub fn spawn(state: AppState) {
@@ -79,7 +84,7 @@ fn read_settings(state: &AppState) -> Option<Settings> {
     Some(Settings {
         enabled: c.live_wallpaper_enabled,
         scene: c.live_wallpaper_scene,
-        fps: c.live_wallpaper_fps.clamp(10, 24),
+        fps: c.motion_mode.wallpaper_fps(),
         pause_on_battery: c.live_wallpaper_pause_on_battery,
         accent: (
             (pal.accent.r * 255.0) as u32,
@@ -97,6 +102,11 @@ fn run(state: AppState) {
         return;
     };
     register_class();
+    // High-resolution timer: a plain millisecond wait rounds up to the 15.6 ms
+    // system tick, which caps the scene near 30 fps and makes 60 fps uneven.
+    let timer = unsafe {
+        CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).ok()
+    };
 
     let mut screens: Vec<Screen> = Vec::new();
     let mut host: Option<Host> = None;
@@ -143,6 +153,8 @@ fn run(state: AppState) {
                 colors = Colors::from_accent(c.accent, c.light);
                 for s in &mut screens {
                     s.drawn = false;
+                    // The layer size depends on the scene kind.
+                    s.layer = None;
                 }
             }
             cfg = Some(c);
@@ -200,16 +212,38 @@ fn run(state: AppState) {
                 }
             }
         }
-        let wait_ms = if animate {
-            frame.saturating_sub(Instant::now().saturating_duration_since(last_frame))
-                .as_millis()
-                .clamp(1, 100) as u32
+        let pause = if animate {
+            frame
+                .saturating_sub(Instant::now().saturating_duration_since(last_frame))
+                .clamp(Duration::from_micros(500), Duration::from_millis(100))
         } else {
-            250
+            Duration::from_millis(250)
         };
-        wait(wait_ms);
+        wait_for(timer, pause);
     }
     teardown(&mut screens, host);
+    if let Some(t) = timer {
+        unsafe {
+            let _ = CloseHandle(t);
+        }
+    }
+}
+
+/// Sleep for `d` (or until a window message arrives) with sub-millisecond accuracy.
+fn wait_for(timer: Option<HANDLE>, d: Duration) {
+    let Some(t) = timer else {
+        wait(d.as_millis().max(1) as u32);
+        return;
+    };
+    unsafe {
+        // Negative = relative, in 100 ns units.
+        let due = -((d.as_nanos() / 100) as i64).max(1);
+        if SetWaitableTimer(t, &due, 0, None, None, false).is_err() {
+            wait(d.as_millis().max(1) as u32);
+            return;
+        }
+        let _ = MsgWaitForMultipleObjects(Some(&[t]), false, INFINITE, QS_ALLINPUT);
+    }
 }
 
 fn wait(ms: u32) {
@@ -683,10 +717,11 @@ fn render(
 ) -> bool {
     let mut gpu_ok = true;
     let (w, h) = (s.surface.width() as f32, s.surface.height() as f32);
+    let div = if scene.is_gpu() && gpu.is_some() { GPU_LAYER_DIV } else { LAYER_DIV };
     if s.layer.is_none() {
         s.layer = s
             .surface
-            .create_layer((w as u32 / LAYER_DIV).max(1), (h as u32 / LAYER_DIV).max(1))
+            .create_layer((w as u32 / div).max(1), (h as u32 / div).max(1))
             .ok();
     }
     if let Some(layer) = &s.layer {

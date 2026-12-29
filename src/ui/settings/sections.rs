@@ -151,7 +151,7 @@ pub(super) fn build_appearance(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapsho
     b.group_title("LIVE WALLPAPER");
     b.switch_row(
         "Live wallpaper",
-        "Animated scene behind the desktop icons, in your accent colours; it stops drawing whenever windows cover the desktop or an app is fullscreen",
+        "Animated scene behind the desktop icons, in your theme colours, at the Motion pace (Fluid 60 fps, Balanced 30, Battery Saver 15); it stops drawing when windows cover the desktop or an app is fullscreen",
         cfg.live_wallpaper_enabled,
         BoolField::LiveWallpaper,
     );
@@ -161,16 +161,6 @@ pub(super) fn build_appearance(b: &mut UiBuilder<'_, '_>, snap: &SettingsSnapsho
             .map(|&sc| (sc.label(), cfg.live_wallpaper_scene == sc, None, Action::SetLiveScene(sc)))
             .collect();
         b.segmented_row("Scene", "What the wallpaper shows", &scenes);
-        let fps_labels = [(10u32, "10 fps"), (15, "15 fps"), (24, "24 fps")];
-        let fps: Vec<_> = fps_labels
-            .iter()
-            .map(|&(v, l)| (l, cfg.live_wallpaper_fps == v, None, Action::SetLiveFps(v)))
-            .collect();
-        b.segmented_row(
-            "Frame rate",
-            "While the desktop is visible: about 6% GPU at 10 fps, 8% at 15, 12% at 24 (0% when paused)",
-            &fps,
-        );
         b.switch_row(
             "Pause on battery",
             "Keep a still frame while the PC is not plugged in",

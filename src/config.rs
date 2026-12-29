@@ -112,6 +112,15 @@ impl MotionMode {
         }
     }
 
+    /// Live-wallpaper frame rate for this mode.
+    pub fn wallpaper_fps(self) -> u32 {
+        match self {
+            MotionMode::Fluid => 60,
+            MotionMode::Balanced => 30,
+            MotionMode::BatterySaver => 15,
+        }
+    }
+
     /// Target animation tick interval in milliseconds when active.
     pub fn frame_interval_ms(self) -> u32 {
         match self {

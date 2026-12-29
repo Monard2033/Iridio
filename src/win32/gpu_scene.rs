@@ -104,10 +104,10 @@ float3 silk(float2 p, float t) {
 
 // Smoke: turbulent, domain-warped noise with bright rims between currents.
 float3 smoke(float2 p, float t) {
-    float2 q = float2(fbm(p + float2(0.0, t * 0.04), 5), fbm(p + float2(5.2, 1.3) - t * 0.03, 5));
-    float2 r = float2(fbm(p + 3.5 * q + float2(1.7, 9.2) + t * 0.025, 5),
-                      fbm(p + 3.5 * q + float2(8.3, 2.8) - t * 0.02, 5));
-    float f = fbm(p + 3.0 * r, 5);
+    float2 q = float2(fbm(p + float2(0.0, t * 0.04), 4), fbm(p + float2(5.2, 1.3) - t * 0.03, 4));
+    float2 r = float2(fbm(p + 3.5 * q + float2(1.7, 9.2) + t * 0.025, 4),
+                      fbm(p + 3.5 * q + float2(8.3, 2.8) - t * 0.02, 4));
+    float f = fbm(p + 3.0 * r, 4);
     float3 col = lerp(c_dark.rgb, c_base.rgb, smoothstep(0.25, 0.75, f));
     col = lerp(col, c_a.rgb, smoothstep(0.55, 0.95, length(q) * f));
     float rim = 1.0 - smoothstep(0.0, 0.035, abs(f - 0.62));
@@ -117,8 +117,8 @@ float3 smoke(float2 p, float t) {
 
 // Acrylic pour: marbled bands of the palette with thin pale lacing.
 float3 pour(float2 p, float t) {
-    float2 q = float2(fbm(p * 0.8 + t * 0.02, 5), fbm(p * 0.8 + float2(3.1, 7.4) - t * 0.018, 5));
-    float f = fbm(p * 0.6 + 2.8 * q, 5) * 3.2 + p.y * 0.18;
+    float2 q = float2(fbm(p * 0.8 + t * 0.02, 4), fbm(p * 0.8 + float2(3.1, 7.4) - t * 0.018, 4));
+    float f = fbm(p * 0.6 + 2.8 * q, 4) * 3.2 + p.y * 0.18;
     float band = frac(f);
     int k = (int)abs(floor(f)) % 4;
     float3 a = k == 0 ? c_dark.rgb : (k == 1 ? c_base.rgb : (k == 2 ? c_a.rgb : c_b.rgb));
