@@ -9,6 +9,7 @@ use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, SetWindowRgn,
     CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP,
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
 };
@@ -672,6 +673,67 @@ fn rect_eq(a: RECT, b: RECT) -> bool {
 /// Per-window clamp bookkeeping: (work area, frame we saw, last attempt, attempts).
 type ClampHist = HashMap<isize, (RECT, RECT, std::time::Instant, u8)>;
 
+/// Maximized windows we clipped to the work area: hwnd -> (work area, window rect) of the clip.
+fn clipped_windows() -> &'static Mutex<HashMap<isize, (RECT, RECT)>> {
+    static CLIPPED: OnceLock<Mutex<HashMap<isize, (RECT, RECT)>>> = OnceLock::new();
+    CLIPPED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Some custom-frame apps (AnyDesk) extend their content over the invisible
+/// resize border of a maximized window. At the top of a monitor or under the
+/// native taskbar that strip is hidden; under Iridio's floating bar it shows
+/// as the app touching the bar. Clip such a window to the work area while it
+/// stays maximized.
+unsafe fn clip_to_work(hwnd: HWND, win: RECT, work: RECT) {
+    let key = hwnd.0 as isize;
+    if let Ok(map) = clipped_windows().lock() {
+        if map.get(&key).is_some_and(|(w, r)| rect_eq(*w, work) && rect_eq(*r, win)) {
+            return;
+        }
+    }
+    let rgn = CreateRectRgn(
+        (work.left - win.left).max(0),
+        (work.top - win.top).max(0),
+        work.right - win.left,
+        work.bottom - win.top,
+    );
+    if rgn.is_invalid() {
+        return;
+    }
+    // The system owns the region after a successful call.
+    if SetWindowRgn(hwnd, rgn, true) != 0 {
+        if let Ok(mut map) = clipped_windows().lock() {
+            map.insert(key, (work, win));
+        }
+    } else {
+        let _ = windows::Win32::Graphics::Gdi::DeleteObject(rgn);
+    }
+}
+
+/// Give back the full window shape to clipped windows that are no longer
+/// maximized or moved (e.g. to another monitor; the clip is redone there if needed).
+fn release_clips() {
+    let Ok(mut map) = clipped_windows().lock() else {
+        return;
+    };
+    map.retain(|&key, &mut (_, clip_win)| unsafe {
+        let hwnd = HWND(key as *mut c_void);
+        if !IsWindow(hwnd).as_bool() {
+            return false;
+        }
+        if IsIconic(hwnd).as_bool() {
+            return true;
+        }
+        let mut now = RECT::default();
+        let same_place = GetWindowRect(hwnd, &mut now).is_ok() && rect_eq(now, clip_win);
+        if IsZoomed(hwnd).as_bool() && same_place {
+            return true;
+        }
+        let _ = SetWindowRgn(hwnd, None, true);
+        false
+    });
+}
+
 fn clamp_history() -> &'static Mutex<ClampHist> {
     static HIST: OnceLock<Mutex<ClampHist>> = OnceLock::new();
     HIST.get_or_init(|| Mutex::new(HashMap::new()))
@@ -773,6 +835,12 @@ fn clamp_maximized_windows_to_work(work: RECT, monitor: &MonitorRect, fit_exact:
                         || frame.bottom > w.bottom + 2
                         || frame.right > w.right + 2;
                     let budget_left = n < CLAMP_MAX_RETRIES || at.elapsed() >= CLAMP_BUDGET_RESET;
+                    // Moving it back did not stick: the app draws over its own border.
+                    if real_intrusion && n >= 1 && at.elapsed() >= CLAMP_RETRY_AFTER {
+                        drop(hist);
+                        clip_to_work(hwnd, win, w);
+                        return BOOL(1);
+                    }
                     if !(real_intrusion && budget_left && at.elapsed() >= CLAMP_RETRY_AFTER) {
                         return BOOL(1);
                     }
@@ -806,6 +874,7 @@ fn clamp_maximized_windows_to_work(work: RECT, monitor: &MonitorRect, fit_exact:
         BOOL(1)
     }
 
+    release_clips();
     let ctx = ClampContext {
         own_pid: unsafe { GetCurrentProcessId() },
         work,
