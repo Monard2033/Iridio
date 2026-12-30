@@ -2173,12 +2173,15 @@ pub fn focus_hwnd_force(hwnd: HWND) {
 /// Activate a background app's real application window (unhiding, restoring, and
 /// attaching thread input so `MA_NOACTIVATE` on the Island bar never blocks
 /// activation), or launch `exe_path` for tray-only single-instance apps.
-pub fn activate_background_app(pid: u32, exe_path: &str) {
+/// Returns `true` when an existing window was brought forward, `false` when
+/// the app was asked to show itself (it may answer with a window or only with
+/// its own tray menu).
+pub fn activate_background_app(pid: u32, exe_path: &str) -> bool {
     if let Some(h) = find_app_window(pid) {
         let hwnd = HWND(h as *mut c_void);
         if unsafe { IsWindow(hwnd).as_bool() } {
             focus_hwnd_force(hwnd);
-            return;
+            return true;
         }
     }
     // The app lives only in the tray. Launch it again, as the Start menu would:
@@ -2188,10 +2191,29 @@ pub fn activate_background_app(pid: u32, exe_path: &str) {
     // Packaged (Store) apps must be launched through their AppUserModelID.
     if let Some(aumid) = process_app_user_model_id(pid) {
         launch_exe(&format!("shell:AppsFolder\\{aumid}"));
-        return;
+        return false;
     }
     if !exe_path.trim().is_empty() {
         launch_exe_in_dir(exe_path);
+    }
+    false
+}
+
+/// True for a normal application window (one that gets a taskbar button), as
+/// opposed to a tray menu, popup or flyout.
+pub fn is_normal_app_window(hwnd: HWND) -> bool {
+    unsafe {
+        if hwnd.0.is_null() || !IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if (ex & WS_EX_APPWINDOW.0) != 0 {
+            return true;
+        }
+        if (ex & WS_EX_TOOLWINDOW.0) != 0 {
+            return false;
+        }
+        GetWindow(hwnd, GW_OWNER).map(|o| o.0.is_null()).unwrap_or(true)
     }
 }
 

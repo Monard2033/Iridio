@@ -220,6 +220,9 @@ struct TaskbarInner {
     /// panel can be anchored (centered) under the button that opened it.
     apps_panel_anchor: Option<RectF>,
     apps_panel_rect: Option<RectF>,
+    /// Set after a click on a tray-only app: when and which window was in
+    /// front. The panel stays open unless a normal app window comes forward.
+    apps_panel_watch: Option<(Instant, isize)>,
 
     win_x: i32,
     win_y: i32,
@@ -411,6 +414,7 @@ impl TaskbarWindow {
             apps_panel_open: false,
             apps_panel_anchor: None,
             apps_panel_rect: None,
+            apps_panel_watch: None,
             win_x: 0,
             win_y: 0,
             win_w: initial_w,
@@ -619,6 +623,27 @@ impl TaskbarWindow {
                         matches!(r.target, HitTarget::ToggleAppsPanel) && r.rect.contains(lx, ly)
                     });
                     if !in_panel && !in_button {
+                        inner.apps_panel_open = false;
+                        inner.apps_panel_anchor = None;
+                        inner.local_dirty = true;
+                    }
+                }
+            }
+        }
+
+        // 3c. After a click on a tray-only app the panel stays open for its
+        // menu; a normal window coming to the front closes it like a launcher.
+        {
+            let mut inner = self.inner.borrow_mut();
+            if let Some((since, front_before)) = inner.apps_panel_watch {
+                if !inner.apps_panel_open || since.elapsed() > Duration::from_millis(3000) {
+                    inner.apps_panel_watch = None;
+                } else {
+                    let front = unsafe { GetForegroundWindow() };
+                    if front.0 as isize != front_before
+                        && crate::win32::taskbar_ctrl::is_normal_app_window(front)
+                    {
+                        inner.apps_panel_watch = None;
                         inner.apps_panel_open = false;
                         inner.apps_panel_anchor = None;
                         inner.local_dirty = true;
@@ -2030,12 +2055,21 @@ impl TaskbarInner {
                     if let Ok(mut s) = self.state.lock() {
                         s.request_open_settings = true;
                     }
+                    self.apps_panel_open = false;
+                    self.apps_panel_anchor = None;
                 } else {
-                    activate_background_app(pid, &exe_path);
+                    let front = unsafe { GetForegroundWindow() }.0 as isize;
+                    if activate_background_app(pid, &exe_path) {
+                        // The panel is a launcher: close it once a window came up.
+                        self.apps_panel_open = false;
+                        self.apps_panel_anchor = None;
+                    } else {
+                        // A tray-only app may answer with just its own menu
+                        // (battery monitors and the like): keep the panel open
+                        // for that, and close it only if a window appears.
+                        self.apps_panel_watch = Some((Instant::now(), front));
+                    }
                 }
-                // The panel is a launcher: close it once an app was opened.
-                self.apps_panel_open = false;
-                self.apps_panel_anchor = None;
                 self.local_dirty = true;
                 self.redraw();
             }
