@@ -41,6 +41,16 @@ fn run_loop(state: AppState) {
     let mut last_sessions_poll = Instant::now() - Duration::from_secs(10);
     let mut last_output_poll = Instant::now() - Duration::from_secs(10);
 
+    // Default endpoints and their volume / meter interfaces, looked up once a
+    // second (and before any command) instead of activated again on every
+    // 120 ms pass.
+    let mut endpoints_at: Option<Instant> = None;
+    let mut render_dev: Option<IMMDevice> = None;
+    let mut capture_dev: Option<IMMDevice> = None;
+    let mut render_vol: Option<IAudioEndpointVolume> = None;
+    let mut render_meter: Option<IAudioMeterInformation> = None;
+    let mut capture_vol: Option<IAudioEndpointVolume> = None;
+
     loop {
         if should_quit(&state) {
             break;
@@ -76,13 +86,27 @@ fn run_loop(state: AppState) {
             Vec::new()
         };
 
-        let render_dev = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok() };
-        let capture_dev = unsafe {
-            enumerator
-                .GetDefaultAudioEndpoint(eCapture, eCommunications)
-                .or_else(|_| enumerator.GetDefaultAudioEndpoint(eCapture, eConsole))
-                .ok()
-        };
+        if !cmds.is_empty()
+            || endpoints_at.map_or(true, |t| t.elapsed() >= Duration::from_millis(1000))
+        {
+            endpoints_at = Some(Instant::now());
+            render_dev = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok() };
+            capture_dev = unsafe {
+                enumerator
+                    .GetDefaultAudioEndpoint(eCapture, eCommunications)
+                    .or_else(|_| enumerator.GetDefaultAudioEndpoint(eCapture, eConsole))
+                    .ok()
+            };
+            render_vol = render_dev
+                .as_ref()
+                .and_then(|d| unsafe { d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }.ok());
+            render_meter = render_dev
+                .as_ref()
+                .and_then(|d| unsafe { d.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None) }.ok());
+            capture_vol = capture_dev
+                .as_ref()
+                .and_then(|d| unsafe { d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }.ok());
+        }
 
         let mut internal_master_change = false;
         let mut force_session_refresh = false;
@@ -143,9 +167,17 @@ fn run_loop(state: AppState) {
         }
 
         // 2. Poll master volume & mute (~120ms responsiveness for keyboard volume keys)
-        if let Some(ref dev) = render_dev {
-            if let Ok(ep) = unsafe { dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) } {
-                let vol = unsafe { ep.GetMasterVolumeLevelScalar().unwrap_or(0.5) }.clamp(0.0, 1.0);
+        if render_dev.is_some() {
+            // A failed read means the device went away: look it up again on
+            // the next pass instead of reporting a made-up volume.
+            let vol_read = render_vol
+                .as_ref()
+                .and_then(|ep| unsafe { ep.GetMasterVolumeLevelScalar() }.ok().map(|v| (ep, v)));
+            if vol_read.is_none() {
+                endpoints_at = None;
+            }
+            if let Some((ep, raw_vol)) = vol_read {
+                let vol = raw_vol.clamp(0.0, 1.0);
                 let muted = unsafe { ep.GetMute().map(|b| b.as_bool()).unwrap_or(false) };
 
                 let changed = match (last_vol, last_muted) {
@@ -181,8 +213,8 @@ fn run_loop(state: AppState) {
                 }
             }
 
-            let raw_peak = unsafe { dev.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None) }
-                .ok()
+            let raw_peak = render_meter
+                .as_ref()
                 .and_then(|meter| unsafe { meter.GetPeakValue().ok() })
                 .unwrap_or(0.0);
             let peak = if raw_peak.is_finite() {
@@ -198,9 +230,12 @@ fn run_loop(state: AppState) {
         }
 
         // 3. Poll default capture (mic) mute state
-        if let Some(ref dev) = capture_dev {
-            if let Ok(ep) = unsafe { dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) } {
-                let mic_muted = unsafe { ep.GetMute().map(|b| b.as_bool()).unwrap_or(false) };
+        if capture_dev.is_some() {
+            if let Some(mic_muted) = capture_vol
+                .as_ref()
+                .and_then(|ep| unsafe { ep.GetMute() }.ok())
+                .map(|b| b.as_bool())
+            {
                 if last_mic_muted != Some(mic_muted) {
                     last_mic_muted = Some(mic_muted);
                     if let Ok(mut s) = state.lock() {
@@ -213,8 +248,12 @@ fn run_loop(state: AppState) {
         }
 
         // 4. Enumerate per-app audio sessions every ~1.2s (or immediately after a mixer command)
+        // Only an open Island (Mixer tab) shows them.
+        let mixer_may_show = state.lock().map(|s| s.island_expanded).unwrap_or(false);
         let now = Instant::now();
-        if force_session_refresh || now.duration_since(last_sessions_poll) >= Duration::from_millis(1200) {
+        if force_session_refresh
+            || (mixer_may_show && now.duration_since(last_sessions_poll) >= Duration::from_millis(1200))
+        {
             last_sessions_poll = now;
             if let Some(ref dev) = render_dev {
                 let sessions = enumerate_audio_sessions(dev);

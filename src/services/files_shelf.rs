@@ -57,23 +57,11 @@ pub fn save_shelf(files: &[ShelfFile]) {
     if cfg!(test) {
         return;
     }
-    let dir = crate::config::AppConfig::config_dir();
-    if fs::create_dir_all(&dir).is_err() {
-        return;
-    }
     let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
     let Ok(json) = serde_json::to_string_pretty(&paths) else {
         return;
     };
-    let path = shelf_store_path();
-    let tmp = dir.join("files_shelf.json.tmp");
-    if fs::write(&tmp, json).is_err() {
-        return;
-    }
-    if fs::rename(&tmp, &path).is_err() {
-        let _ = fs::remove_file(&path);
-        let _ = fs::rename(&tmp, &path);
-    }
+    crate::services::disk_writer::write_later(shelf_store_path(), json);
 }
 
 /// Add a list of file/folder paths to the Files Shelf, reading filesystem metadata.

@@ -1,4 +1,4 @@
-## Iridio v0.9.3
+## Iridio v1.0.0
 
 Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**, **Detachable & Top-Bar-Dockable Taskbar**, **Live Wallpapers** and **Desktop Utility Suite** built in pure Rust + Win32 + Direct2D/DirectWrite.
 
@@ -6,9 +6,9 @@ Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**,
 
 ---
 
-### What's New in v0.9.3
+### What's New in v1.0.0
 
-Twenty-three changes since v0.7.0, one version step each (the patch number rolls over after 9):
+Thirty changes since v0.7.0, one version step each (the patch number rolls over after 9):
 
 - **0.7.1 · Fix:** clicked agent, call and notification windows come to the front.
 - **0.7.2 · Manual alarms** in the island Timer tab.
@@ -37,6 +37,13 @@ The last five ship together in one commit:
 - **0.9.1 · Feature:** new Nebula live-wallpaper scene (warm and cool gas clouds, dust lanes and sharp stars with spikes), smoother edges in Smoke and Pour, and GPU scenes drawn straight with Direct3D on a flip-model swap chain (key frames stay on the GPU, one full-screen pass per frame, no flicker); the wallpaper runs at 30/20/12 fps for Fluid/Balanced/Battery Saver, cutting GPU use from ~40% to ~12% at Fluid. New iridescent ring app icon in the exe, installer and tray.
 - **0.9.2 · Fix:** switching the live wallpaper from a GPU scene (Silk, Smoke, Pour, Nebula) to Aurora, Waves or Bokeh no longer freezes on the last frame; Iridio makes fresh wallpaper windows for the Direct2D scenes.
 - **0.9.3 · Audit:** live tray icons in Background apps, sharp icons at every scale, taskbar proportions kept at 125 %, wallpaper on every display, softer window previews, crash and multi-monitor fixes.
+- **0.9.4 · Performance:** notifications are read only when Windows' notification store changes (it was a full read every 0.9 s), and still show within a second.
+- **0.9.5 · Performance:** no idle worker thread per CPU core; process, GPU and port details are sampled only while the Island is open or the game overlay is on.
+- **0.9.6 · Performance:** the app loop drops to 30 checks a second when the pointer rests and nothing is open; a notice glow redraws at 30 fps instead of on every check.
+- **0.9.7 · Performance:** audio devices are opened once and reused; per-app sessions are listed only while the Island is open.
+- **0.9.8 · Stability:** settings, tasks, alarms, events, notes and the Files shelf are written by a background writer (atomic, flushed on exit) instead of while the app state is locked; the Agents tab no longer waits for `git`.
+- **0.9.9 · Scaling and memory:** the Settings miniature and the taskbar drag and snap distances follow the display scale; copied images are limited to 96 MB in total; the wallpaper's graphics engine is created only while Live wallpaper is on, and one failing display no longer resets the others.
+- **1.0.0 · Release:** final audit pass, measured on two displays: about 9-12 % of one CPU core with the wallpaper moving, down from 22-38 %.
 - **Releases:** a push to `main` with a new version in `Cargo.toml` now builds and publishes that release (and its tag) automatically.
 
 ### Previous Highlights (v0.7.0)

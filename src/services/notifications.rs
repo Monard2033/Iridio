@@ -125,6 +125,11 @@ pub fn spawn(state: AppState) {
             // Notification Center database and from on-screen toasts instead.
             let mut winrt_failing = false;
             let mut last_db_poll = Instant::now();
+            let mut store_stamp = notification_store_stamp();
+            let mut last_listener_poll = Instant::now() - Duration::from_secs(60);
+            // After the store changes, ask once more a second later: the
+            // listener can lag behind the write.
+            let mut follow_up_at: Option<Instant> = None;
 
             // Backfill recent Windows Notification Center history without popping banners
             let history = wpn_activate::load_windows_notification_history(MAX_INBOX_ITEMS);
@@ -186,6 +191,33 @@ pub fn spawn(state: AppState) {
                     }
                 }
                 if winrt_allowed && !winrt_failing {
+                    let stamp = notification_store_stamp();
+                    let changed = stamp != store_stamp;
+                    if changed {
+                        store_stamp = stamp;
+                        follow_up_at = Some(Instant::now() + Duration::from_millis(1000));
+                    }
+                    let follow_up = follow_up_at.is_some_and(|t| Instant::now() >= t);
+                    // Never more often than the old fixed 900 ms poll, even
+                    // when the store is written constantly.
+                    let spaced = last_listener_poll.elapsed() >= Duration::from_millis(900);
+                    let due = !primed_winrt
+                        || ((changed || follow_up) && spaced)
+                        || last_listener_poll.elapsed() >= Duration::from_secs(10);
+                    if !due {
+                        if changed {
+                            // Too soon after the last poll: pick it up shortly.
+                            follow_up_at = Some(Instant::now() + Duration::from_millis(300));
+                        }
+                        if crate::services::sleep_interruptible(&state, Duration::from_millis(250)) {
+                            break;
+                        }
+                        continue;
+                    }
+                    if follow_up {
+                        follow_up_at = None;
+                    }
+                    last_listener_poll = Instant::now();
                     let polled = poll_winrt_toasts(&mut seen_winrt_ids, primed_winrt);
                     if !primed_winrt {
                         notif_log(&match &polled {
@@ -209,7 +241,7 @@ pub fn spawn(state: AppState) {
                         winrt_failing = true;
                         notif_log("notification listener failed; using the database and toast fallback");
                     }
-                    thread::sleep(Duration::from_millis(900));
+                    thread::sleep(Duration::from_millis(250));
                 } else {
                     if last_db_poll.elapsed() >= Duration::from_secs(2) {
                         last_db_poll = Instant::now();
@@ -365,6 +397,46 @@ fn try_request_winrt_access() -> bool {
         return false;
     };
     matches!(op.get(), Ok(UserNotificationListenerAccessStatus::Allowed))
+}
+
+/// Fingerprint of Windows' notification store that changes on every write.
+/// Reading the listener costs hundreds of cross-process calls (every
+/// notification in the Notification Center is materialised), so it is only
+/// asked when this changes, plus a slow safety poll.
+///
+/// The store is an SQLite database in WAL mode that the notification service
+/// keeps open, so file times and sizes lag behind. The write-ahead index
+/// (`-shm`) starts with a header (change counter, last frame, checksums) that
+/// is rewritten on every commit: its first 96 bytes are the signal. Bytes
+/// from 120 on carry SQLite's locks and are not read.
+fn notification_store_stamp() -> Vec<u8> {
+    use std::io::Read;
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default()
+        .join("Microsoft")
+        .join("Windows")
+        .join("Notifications");
+    let mut out = Vec::with_capacity(160);
+    if let Ok(mut f) = std::fs::File::open(dir.join("wpndatabase.db-shm")) {
+        let mut head = [0u8; 96];
+        if let Ok(n) = f.read(&mut head) {
+            out.extend_from_slice(&head[..n]);
+        }
+    }
+    // Fallback signal (and the case of a store without a write-ahead log).
+    for name in ["wpndatabase.db-wal", "wpndatabase.db"] {
+        if let Ok(m) = std::fs::metadata(dir.join(name)) {
+            out.extend_from_slice(&m.len().to_le_bytes());
+            let nanos = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            out.extend_from_slice(&nanos.to_le_bytes());
+        }
+    }
+    out
 }
 
 fn poll_winrt_toasts(

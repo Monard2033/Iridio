@@ -370,7 +370,11 @@ pub(super) fn draw_live_preview_banner(
 
     // Optional live miniature Taskbar preview (especially on Taskbar tab!)
     if show_taskbar_preview && cfg.taskbar_enabled {
-        draw_mini_taskbar_preview(c, rect, cfg, &p, font);
+        // Written in 100 % pixels: scale it with the rest of Settings.
+        let unscaled = RectF::new(rect.x, rect.y, rect.w / s, rect.h / s);
+        c.with_scale(s, rect.x, rect.y, || {
+            draw_mini_taskbar_preview(c, unscaled, cfg, &p, font);
+        });
     }
 
     // Live miniature Dynamic Island preview
@@ -482,7 +486,10 @@ pub(super) fn draw_live_preview_banner(
                     c.fill_circle(ix + iw * 0.5, iy + ih * 0.5, 3.0 * s, p.text_muted.with_alpha(0.5));
                 }
                 RestingMode::Pet => {
-                    draw_preview_pet(c, ix + iw * 0.5, iy + ih * 0.5, cfg.pet, p.accent, p.text_primary);
+                    let (pcx, pcy) = (ix + iw * 0.5, iy + ih * 0.5);
+                    c.with_scale(s, pcx, pcy, || {
+                        draw_preview_pet(c, pcx, pcy, cfg.pet, p.accent, p.text_primary);
+                    });
                 }
                 RestingMode::Clock => {
                     c.draw_text(&now_str, ix + 10.0 * s, iy, iw - 20.0 * s, ih, font, 13.0 * s, true, p.text_primary, TextAlign::Center);

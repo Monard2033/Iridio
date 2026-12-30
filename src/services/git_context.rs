@@ -161,6 +161,61 @@ pub fn get_git_context_cached(workspace_dir: &str) -> Option<GitContext> {
     fresh
 }
 
+/// For drawing code: never waits for `git`. Returns what is known (possibly
+/// a little old, or nothing yet) and refreshes it on a worker thread; the
+/// next redraw picks the result up.
+pub fn git_context_for_draw(workspace_dir: &str) -> Option<GitContext> {
+    static IN_FLIGHT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let dir = workspace_dir.trim();
+    if dir.is_empty() || GIT_MISSING.load(Ordering::Relaxed) {
+        return None;
+    }
+    let key = dir.to_ascii_lowercase();
+    let (known, fresh) = match cache().lock() {
+        Ok(guard) => match guard.get(&key) {
+            Some(entry) => (entry.context.clone(), entry.checked_at.elapsed() < CACHE_TTL),
+            None => (None, false),
+        },
+        Err(_) => (None, true),
+    };
+    if !fresh {
+        if let Ok(mut flying) = IN_FLIGHT.lock() {
+            if !flying.contains(&key) {
+                flying.push(key.clone());
+                let owned = dir.to_string();
+                let spawned = std::thread::Builder::new().name("nm-git".into()).spawn(move || {
+                    let _ = get_git_context_cached(&owned);
+                    if let Ok(mut flying) = IN_FLIGHT.lock() {
+                        flying.retain(|k| *k != key);
+                    }
+                });
+                if spawned.is_err() {
+                    flying.clear();
+                }
+            }
+        }
+    }
+    known
+}
+
+/// `extract_workspace_dir` for drawing code: the same text is asked for on
+/// every frame, and each answer costs file-system lookups.
+pub fn workspace_dir_for_draw(detail: &str) -> Option<String> {
+    static LAST: std::sync::Mutex<Option<(String, Option<String>, Instant)>> = std::sync::Mutex::new(None);
+    if let Ok(guard) = LAST.lock() {
+        if let Some((text, dir, at)) = guard.as_ref() {
+            if text == detail && at.elapsed() < Duration::from_secs(2) {
+                return dir.clone();
+            }
+        }
+    }
+    let dir = extract_workspace_dir(detail);
+    if let Ok(mut guard) = LAST.lock() {
+        *guard = Some((detail.to_string(), dir.clone(), Instant::now()));
+    }
+    dir
+}
+
 fn query_git_status(workspace_dir: &str) -> Option<GitContext> {
     let output = match Command::new("git")
         .args(["-C", workspace_dir, "status", "--porcelain=v1", "-b"])

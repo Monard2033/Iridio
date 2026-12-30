@@ -1031,20 +1031,13 @@ impl AppConfig {
     }
 
     /// Persist configuration atomically to `%APPDATA%\Iridio\config.json`.
+    /// The text is built here; the file is written a moment later by the
+    /// disk writer thread (callers hold the state lock, and a slider drag
+    /// saves on every step).
     pub fn save(&self) -> Result<(), String> {
-        let dir = Self::config_dir();
-        fs::create_dir_all(&dir).map_err(|e| format!("Failed to create config dir: {e}"))?;
-        let path = Self::config_path();
-        let tmp_path = dir.join("config.json.tmp");
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize config: {e}"))?;
-        fs::write(&tmp_path, json).map_err(|e| format!("Failed to write temp config: {e}"))?;
-        if let Err(_) = fs::rename(&tmp_path, &path) {
-            // Fallback on Windows if target exists and rename fails
-            let _ = fs::remove_file(&path);
-            fs::rename(&tmp_path, &path)
-                .map_err(|e| format!("Failed to replace config file: {e}"))?;
-        }
+        crate::services::disk_writer::write_later(Self::config_path(), json);
         Ok(())
     }
 }

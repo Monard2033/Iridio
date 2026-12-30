@@ -1421,10 +1421,10 @@ pub(super) fn render_tab_agents(
     // Primary spotlight card for the currently active / most recent Agentic App
     let hero = &state.agents[0];
     let others_count = state.agents.len().saturating_sub(1);
-    let workspace_dir = crate::services::git_context::extract_workspace_dir(&hero.detail);
+    let workspace_dir = crate::services::git_context::workspace_dir_for_draw(&hero.detail);
     let git_ctx = workspace_dir
         .as_deref()
-        .and_then(crate::services::git_context::get_git_context_cached);
+        .and_then(crate::services::git_context::git_context_for_draw);
     let hero_h = if others_count == 0 {
         list_h.min(118.0 * scale)
     } else {

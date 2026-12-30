@@ -762,6 +762,7 @@ struct IslandInner {
     pet_accum: f32,
     pulse_phase: f32,
     pulse_accum: f32,
+    notice_accum: f32,
 
     // Snapshot cache & smooth tab / lyrics transition state
     snap_cache: Option<Rc<RenderSnapshot>>,
@@ -936,6 +937,7 @@ impl IslandWindow {
             pet_accum: 0.0,
             pulse_phase: 0.0,
             pulse_accum: 0.0,
+            notice_accum: 0.0,
             snap_cache: None,
             snap_has_clip: false,
             clip_keep_until: None,
@@ -2559,8 +2561,13 @@ impl IslandInner {
         }
 
         if eff_has_notice && !stealth_mode {
-            // Keep pulsing notification glow animating smoothly
-            self.local_dirty = true;
+            // Keep the pulsing notification glow moving: 30 redraws a second
+            // (it used to redraw on every tick, 80 to 240 times a second).
+            self.notice_accum += dt;
+            if self.notice_accum >= 1.0 / 30.0 {
+                self.notice_accum = 0.0;
+                self.local_dirty = true;
+            }
         }
         if !self.springs_initialized {
             self.cur_w.snap(target_w);

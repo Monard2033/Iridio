@@ -70,14 +70,6 @@ pub fn save_scratchpad(pad: &ScratchpadState) -> Result<(), String> {
     let json = serde_json::to_string_pretty(&dto)
         .map_err(|e| format!("Failed to serialize scratchpad: {e}"))?;
 
-    let path = scratchpad_path();
-    let tmp_path = dir.join("scratchpad.json.tmp");
-    fs::write(&tmp_path, json).map_err(|e| format!("Failed to write temp scratchpad: {e}"))?;
-
-    if fs::rename(&tmp_path, &path).is_err() {
-        let _ = fs::remove_file(&path);
-        fs::rename(&tmp_path, &path)
-            .map_err(|e| format!("Failed to replace scratchpad file: {e}"))?;
-    }
+    crate::services::disk_writer::write_later(scratchpad_path(), json);
     Ok(())
 }

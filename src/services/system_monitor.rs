@@ -496,14 +496,24 @@ fn run_loop(state: AppState) {
             continue;
         }
 
+        // The per-process list, GPU load and open ports are only shown in an
+        // open Island (System tab) or the game overlay: walking every process
+        // each 1.2 s for nobody was the bulk of this thread's work.
+        let details = state
+            .lock()
+            .map(|s| s.island_expanded || s.config.gamer_overlay_enabled)
+            .unwrap_or(true);
+
         // 1. Refresh CPU, memory, and process metrics in-place (zero reallocation of structs)
         sys.refresh_cpu_usage();
         sys.refresh_memory();
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing().with_cpu().with_memory(),
-        );
+        if details {
+            sys.refresh_processes_specifics(
+                ProcessesToUpdate::All,
+                true,
+                ProcessRefreshKind::nothing().with_cpu().with_memory(),
+            );
+        }
 
         let cpu_percent = sys.global_cpu_usage().clamp(0.0, 100.0);
         let total_mem = sys.total_memory() as f32;
@@ -542,6 +552,7 @@ fn run_loop(state: AppState) {
         let mut procs: Vec<ProcessEntry> = sys
             .processes()
             .iter()
+            .filter(|_| details)
             .filter_map(|(pid, proc_info)| {
                 let raw_pid = pid.as_u32();
                 if raw_pid == 0 {
@@ -574,7 +585,7 @@ fn run_loop(state: AppState) {
         let (has_battery, battery_percent, battery_charging) = read_battery_status();
 
         // 5b. Real GPU 3D engine utilization via Windows PDH (~2.4s cadence)
-        if tick_count % 2 == 0 {
+        if details && tick_count % 2 == 0 {
             if let Some(ref mut gm) = gpu_mon {
                 if let Some(pct) = gm.sample() {
                     last_gpu_pct = pct;
@@ -583,7 +594,7 @@ fn run_loop(state: AppState) {
         }
 
         // 6. Open TCP listening ports every ~5 seconds (every 4th tick)
-        let refreshed_ports = if tick_count % 4 == 0 {
+        let refreshed_ports = if details && tick_count % 4 == 0 {
             let pid_map: HashMap<u32, String> = sys
                 .processes()
                 .iter()
@@ -671,7 +682,9 @@ fn run_loop(state: AppState) {
                 s.stats.cpu_history.drain(..excess);
             }
 
-            s.stats.top_processes = procs;
+            if details {
+                s.stats.top_processes = procs;
+            }
             if let Some(ports) = refreshed_ports {
                 s.stats.open_ports = ports;
             }

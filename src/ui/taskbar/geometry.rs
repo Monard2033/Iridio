@@ -634,7 +634,8 @@ pub(super) fn detect_edge_snap(cx: i32, cy: i32, mon: &MonitorRect) -> Option<Ta
     let d_right = (mon.right - cx).abs();
 
     let min_d = d_top.min(d_bottom).min(d_left).min(d_right);
-    if min_d > SNAP_THRESHOLD_PX {
+    // The same distance on screen at every display scale.
+    if min_d as f32 > SNAP_THRESHOLD_PX as f32 * mon.scale() {
         return None;
     }
     if min_d == d_top {

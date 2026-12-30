@@ -2073,6 +2073,30 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Run `f` with everything it draws scaled by `s` about `(ox, oy)`: for
+    /// drawings written in 100 % pixels (the Settings miniatures).
+    pub fn with_scale(&self, s: f32, ox: f32, oy: f32, f: impl FnOnce()) {
+        let mut old = Matrix3x2::default();
+        unsafe {
+            self.rt.GetTransform(&mut old);
+            // scale-about-origin, then whatever transform was already set
+            let (tx, ty) = (ox * (1.0 - s), oy * (1.0 - s));
+            let m = Matrix3x2 {
+                M11: s * old.M11,
+                M12: s * old.M12,
+                M21: s * old.M21,
+                M22: s * old.M22,
+                M31: tx * old.M11 + ty * old.M21 + old.M31,
+                M32: tx * old.M12 + ty * old.M22 + old.M32,
+            };
+            self.rt.SetTransform(&m);
+        }
+        f();
+        unsafe {
+            self.rt.SetTransform(&old);
+        }
+    }
+
     pub fn push_clip(&self, x: f32, y: f32, w: f32, h: f32) {
         let rect = D2D_RECT_F {
             left: x,

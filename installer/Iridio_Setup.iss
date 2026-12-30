@@ -2,7 +2,7 @@
 ; Compiles target\release\Iridio.exe + assets\ (fonts, icons, 3D assets) into dist\Iridio-<version>-Setup.exe
 
 #ifndef AppVersion
-  #define AppVersion "0.9.3"
+  #define AppVersion "1.0.0"
 #endif
 
 #define MyAppName "Iridio"

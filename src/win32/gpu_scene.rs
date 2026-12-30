@@ -687,6 +687,11 @@ impl GpuRenderer {
             self.ctx.Flush();
         }
     }
+
+    /// The driver removed or reset the device: everything made on it is gone.
+    pub fn is_lost(&self) -> bool {
+        unsafe { self.device.GetDeviceRemovedReason().is_err() }
+    }
 }
 
 impl Drop for GpuRenderer {

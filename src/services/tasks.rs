@@ -28,7 +28,7 @@ pub fn save_tasks(tasks: &TasksState) {
     }
     let _ = fs::create_dir_all(AppConfig::config_dir());
     if let Ok(json) = serde_json::to_string_pretty(tasks) {
-        let _ = fs::write(tasks_path(), json);
+        crate::services::disk_writer::write_later(tasks_path(), json);
     }
 }
 

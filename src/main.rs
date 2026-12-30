@@ -415,10 +415,12 @@ unsafe extern "system" fn host_wnd_proc(
         }
         WM_QUERYENDSESSION => {
             force_restore_windows_taskbar();
+            services::disk_writer::flush();
             return LRESULT(1);
         }
         WM_ENDSESSION | WM_CLOSE => {
             force_restore_windows_taskbar();
+            services::disk_writer::flush();
             if !ptr.is_null() {
                 if let Ok(mut q) = (*ptr).try_borrow_mut() {
                     q.push(HostEvent::Shutdown);
@@ -438,6 +440,8 @@ fn install_panic_hook() {
     std::panic::set_hook(Box::new(move |info| {
         // Unconditionally restore Windows Shell_TrayWnd / Shell_SecondaryTrayWnd on any panic.
         force_restore_windows_taskbar();
+        // Settings, tasks or alarms changed in the last moment must not be lost.
+        services::disk_writer::flush();
         prev(info);
     }));
 }
@@ -885,6 +889,11 @@ fn run_app() -> windows::core::Result<()> {
         .map(win32::dpi::monitor_key)
         .collect();
     let mut last_layout_check = Instant::now();
+    // Deep idle: with the pointer at rest and no Island open or hovered, the
+    // loop only has to notice the next change, so it runs at 30 Hz.
+    let mut last_pointer = win32::dpi::cursor_pos();
+    let mut last_pointer_move = Instant::now();
+    let mut ui_engaged = false;
     let mut tick_count: u64 = 0;
     let mut pending_events: Vec<HostEvent> = Vec::with_capacity(8);
 
@@ -1118,6 +1127,7 @@ fn run_app() -> windows::core::Result<()> {
                     for window in islands.iter_mut() {
                         window.tick(dt);
                     }
+
                     // Shared dirty flag is consumed by every Island instance above,
                     // then cleared once here so every monitor processes the same update.
                     // Background pollers suspend only when EVERY Island display is hidden by
@@ -1128,6 +1138,12 @@ fn run_app() -> windows::core::Result<()> {
                     if let Ok(mut s) = state.lock() {
                         s.dirty_island = false;
                         s.all_islands_hidden_by_gaming = all_islands_hidden_by_gaming;
+                        ui_engaged = s.island_expanded || s.island_hovered;
+                    }
+                    let pointer = win32::dpi::cursor_pos();
+                    if pointer != last_pointer {
+                        last_pointer = pointer;
+                        last_pointer_move = now;
                     }
                     for window in taskbars.iter_mut() {
                         window.tick();
@@ -1163,6 +1179,11 @@ fn run_app() -> windows::core::Result<()> {
                         }
                     } else if gaming_mode {
                         33_333
+                    } else if !ui_engaged
+                        && !settings.is_visible()
+                        && last_pointer_move.elapsed() >= Duration::from_millis(1500)
+                    {
+                        motion_mode.idle_interval_us().max(33_333)
                     } else {
                         motion_mode.idle_interval_us()
                     };
@@ -1233,6 +1254,7 @@ fn run_app() -> windows::core::Result<()> {
         s.request_quit = true;
     }
     services::signal_quit();
+    services::disk_writer::flush();
     services::quick_tools::apply_keep_awake(false);
 
     // Explicit deterministic drop order: UI windows (including AppBar space release),

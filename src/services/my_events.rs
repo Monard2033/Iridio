@@ -160,7 +160,7 @@ fn save(s: &Store) {
     }
     let _ = fs::create_dir_all(AppConfig::config_dir());
     if let Ok(json) = serde_json::to_string_pretty(s) {
-        let _ = fs::write(path(), json);
+        crate::services::disk_writer::write_later(path(), json);
     }
 }
 

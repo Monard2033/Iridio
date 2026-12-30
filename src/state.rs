@@ -1753,6 +1753,27 @@ impl SharedState {
                 break;
             }
         }
+        // Copied images keep their full PNG so they can be pasted back. The
+        // count limit alone let a few dozen screenshots hold gigabytes: the
+        // oldest unpinned images go once all of them pass this size.
+        const MAX_IMAGE_BYTES_TOTAL: usize = 96 * 1024 * 1024;
+        let png_len = |c: &ClipboardItem| c.image_png.as_ref().map_or(0, |p| p.len());
+        let mut total: usize = self.clipboard.iter().map(png_len).sum();
+        while total > MAX_IMAGE_BYTES_TOTAL {
+            let Some(pos) = self
+                .clipboard
+                .iter()
+                .enumerate()
+                .skip(1)
+                .rev()
+                .find(|(_, c)| !c.pinned && c.image_png.is_some())
+                .map(|(i, _)| i)
+            else {
+                break;
+            };
+            total -= png_len(&self.clipboard[pos]);
+            self.clipboard.remove(pos);
+        }
     }
 
     /// Add a file or folder path to the Files shelf.

@@ -53,7 +53,7 @@ fn save_today_focus_stats(sessions: u32, minutes: u32) {
         minutes,
     };
     if let Ok(json) = serde_json::to_string_pretty(&data) {
-        let _ = fs::write(focus_stats_path(), json);
+        crate::services::disk_writer::write_later(focus_stats_path(), json);
     }
 }
 
@@ -81,7 +81,7 @@ pub fn save_alarms(alarms: &[Alarm]) {
     }
     let _ = fs::create_dir_all(AppConfig::config_dir());
     if let Ok(json) = serde_json::to_string_pretty(alarms) {
-        let _ = fs::write(alarms_path(), json);
+        crate::services::disk_writer::write_later(alarms_path(), json);
     }
 }
 

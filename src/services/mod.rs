@@ -11,6 +11,7 @@ pub mod calendar;
 pub mod clipboard;
 pub mod clipboard_smart;
 pub mod currency;
+pub mod disk_writer;
 pub mod downloads;
 pub mod files_shelf;
 pub mod git_context;

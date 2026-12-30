@@ -85,6 +85,8 @@ struct Screen {
     /// Shader scenes drawn straight by Direct3D (preferred over the D2D layers).
     gsurf: Option<GpuSurface>,
     gsurf_failed: bool,
+    /// Consecutive failed GPU frames on this display.
+    gpu_fails: u8,
     /// Which of the two key frames is the older one.
     key_older: usize,
     /// The D2D target must be rebuilt after a swap chain used the window.
@@ -128,9 +130,9 @@ fn read_settings(state: &AppState) -> Option<Settings> {
 fn run(state: AppState) {
     // Wait for the rest of the app to come up first.
     std::thread::sleep(Duration::from_millis(1500));
-    let Ok(engine) = D2dEngine::new() else {
-        return;
-    };
+    // Made when the wallpaper is first switched on: a second Direct2D engine
+    // (and its GPU driver threads) is not needed while it is off.
+    let mut engine_slot: Option<D2dEngine> = None;
     register_class();
     // High-resolution timer: a plain millisecond wait rounds up to the 15.6 ms
     // system tick, which caps the scene near 30 fps and makes 60 fps uneven.
@@ -170,10 +172,21 @@ fn run(state: AppState) {
                 if !screens.is_empty() {
                     teardown(&mut screens, host);
                 }
+                // Switched off: give the graphics devices back as well.
+                gpu = None;
+                gpu_failed = false;
+                engine_slot = None;
                 cfg = new_cfg;
                 wait(500);
                 continue;
             }
+            if engine_slot.is_none() {
+                engine_slot = D2dEngine::new().ok();
+            }
+            let Some(engine) = engine_slot.as_ref() else {
+                wait(2000);
+                continue;
+            };
             let c = new_cfg.unwrap_or(Settings {
                 enabled: true,
                 scene: LiveScene::Aurora,
@@ -214,7 +227,7 @@ fn run(state: AppState) {
                 host = find_wallpaper_host();
                 monitors = key;
                 if let Some(h) = host {
-                    screens = create_screens(&engine, h, &mons);
+                    screens = create_screens(engine, h, &mons);
                 }
             }
 
@@ -249,16 +262,38 @@ fn run(state: AppState) {
                 anim_t = (anim_t + since.as_secs_f64().min(0.25)) % crate::win32::gpu_scene::LOOP_SECONDS;
             }
             last_frame = now;
+            let mut reset_one = false;
             for s in &mut screens {
                 if (animate && (force_animate || !s.covered)) || !s.drawn {
+                    let Some(engine) = engine_slot.as_ref() else {
+                        break;
+                    };
                     if c.scene.is_gpu() && gpu.is_none() && !gpu_failed {
                         gpu = GpuRenderer::new();
                         gpu_failed = gpu.is_none();
                     }
-                    let ok = render(&engine, s, c.scene, &colors, anim_t as f32, &stars, &motes, gpu.as_mut());
-                    if !ok && c.scene.is_gpu() {
-                        device_lost = true;
+                    let ok = render(engine, s, c.scene, &colors, anim_t as f32, &stars, &motes, gpu.as_mut());
+                    if ok {
+                        s.gpu_fails = 0;
+                    } else if c.scene.is_gpu() {
+                        // One display failing (a resize, a mode change) only
+                        // rebuilds that display; a lost device, or a display
+                        // that keeps failing, rebuilds everything.
+                        s.gpu_fails = s.gpu_fails.saturating_add(1);
+                        if s.gpu_fails >= 3 || gpu.as_ref().map_or(true, |g| g.is_lost()) {
+                            device_lost = true;
+                        } else {
+                            let fails = s.gpu_fails;
+                            s.reset_layers();
+                            s.gpu_fails = fails;
+                            reset_one = true;
+                        }
                     }
+                }
+            }
+            if reset_one && !device_lost {
+                if let Some(g) = gpu.as_ref() {
+                    g.flush();
                 }
             }
             if device_lost {
@@ -266,6 +301,7 @@ fn run(state: AppState) {
                 device_lost = false;
                 for s in &mut screens {
                     s.reset_layers();
+                    s.gpu_fails = 0;
                 }
                 gpu = None;
             }
@@ -458,6 +494,7 @@ fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect]) -> Vec<S
                 stars_layer: None,
                 gsurf: None,
                 gsurf_failed: false,
+                gpu_fails: 0,
                 key_older: 0,
                 d2d_stale: false,
                 covered: false,

@@ -1711,12 +1711,16 @@ impl TaskbarInner {
 
         if let Some(mut drag) = self.drag.clone() {
             let (cx, cy) = dpi::cursor_pos();
+            let drag_scale = self.cached_mon.scale();
             let dx = cx - drag.start_cursor.0;
             let dy = cy - drag.start_cursor.1;
             let dist = ((dx * dx + dy * dy) as f32).sqrt();
 
             // Detach immediately when dragging >20px off a docked edge
-            if drag.started_docked && !drag.detached_active && dist >= DETACH_DRAG_PX as f32 {
+            if drag.started_docked
+                && !drag.detached_active
+                && dist >= DETACH_DRAG_PX as f32 * drag_scale
+            {
                 drag.detached_active = true;
                 if self.appbar.is_registered() {
                     self.appbar.remove();
@@ -1766,7 +1770,7 @@ impl TaskbarInner {
 
         if let Some(mut pd) = self.pinned_drag.clone() {
             let dist = (x - pd.start_local.0).hypot(y - pd.start_local.1);
-            if !pd.active && dist >= PINNED_DRAG_THRESHOLD_PX {
+            if !pd.active && dist >= PINNED_DRAG_THRESHOLD_PX * self.cached_mon.scale() {
                 let pinned_count = self
                     .hit_regions
                     .iter()
