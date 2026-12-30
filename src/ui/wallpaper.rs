@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, SetLayeredWindowAttributes, SetWindowPos, TranslateMessage, GWL_EXSTYLE,
     LWA_ALPHA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_LAYERED, HTTRANSPARENT, MSG, PM_REMOVE,
     QS_ALLINPUT, SMTO_NORMAL, WM_ERASEBKGND, WM_NCHITTEST, WM_PAINT, WNDCLASSW, WS_CHILD,
-    WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_VISIBLE,
+    WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_VISIBLE,
 };
 
 use crate::config::LiveScene;
@@ -195,6 +195,12 @@ fn run(state: AppState) {
                     // The layer size depends on the scene kind.
                     s.reset_layers();
                 }
+                // The windows stay: their old swap chains must be gone before
+                // the next frame makes new ones, or the first display fails
+                // and is left without a wallpaper.
+                if let Some(g) = gpu.as_ref() {
+                    g.flush();
+                }
             }
             cfg = Some(c);
 
@@ -210,6 +216,11 @@ fn run(state: AppState) {
                 if let Some(h) = host {
                     screens = create_screens(&engine, h, &mons);
                 }
+            }
+
+            // Explorer can restack its desktop windows (wallpaper change, slideshow).
+            if let Some(h) = host {
+                fix_z_order(h, &screens);
             }
 
             // When to stop drawing
@@ -234,7 +245,8 @@ fn run(state: AppState) {
         let need_first = screens.iter().any(|s| !s.drawn);
         if (animate && since >= frame) || need_first {
             if animate {
-                anim_t += since.as_secs_f64().min(0.25);
+                // Wrapped: the shader scenes repeat exactly every LOOP_SECONDS.
+                anim_t = (anim_t + since.as_secs_f64().min(0.25)) % crate::win32::gpu_scene::LOOP_SECONDS;
             }
             last_frame = now;
             for s in &mut screens {
@@ -429,16 +441,9 @@ fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect]) -> Vec<S
             )
         };
         let Ok(hwnd) = hwnd else { continue };
-        if let Some((defview, workerw)) = host.raised {
+        if host.raised.is_some() {
             unsafe {
                 let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
-                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-                if !defview.0.is_null() {
-                    // Just below the icons...
-                    let _ = SetWindowPos(hwnd, defview, 0, 0, 0, 0, flags);
-                }
-                // ...and above Explorer's own wallpaper.
-                let _ = SetWindowPos(workerw, hwnd, 0, 0, 0, 0, flags);
             }
         }
         match HwndD2dSurface::new(engine, hwnd, w as u32, h as u32) {
@@ -463,7 +468,55 @@ fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect]) -> Vec<S
             },
         }
     }
+    fix_z_order(host, &out);
     out
+}
+
+/// Raised desktop: every wallpaper window sits just below the icons and above
+/// Explorer's own wallpaper (WorkerW). Placing them one by one is not enough:
+/// each "WorkerW below this window" call moves WorkerW above the windows placed
+/// before, which hid the scene on every monitor but the last.
+fn fix_z_order(host: Host, screens: &[Screen]) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindow, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP,
+    };
+    let Some((defview, workerw)) = host.raised else {
+        return;
+    };
+    if screens.is_empty() {
+        return;
+    }
+    unsafe {
+        // Already right? Walk down from the icons: all our windows must come
+        // before WorkerW.
+        let mut seen = 0usize;
+        let mut cur = GetWindow(host.parent, GW_CHILD).unwrap_or_default();
+        let mut ok = false;
+        let mut guard = 0;
+        while !cur.0.is_null() && guard < 64 {
+            guard += 1;
+            if cur == workerw {
+                ok = seen == screens.len();
+                break;
+            }
+            if screens.iter().any(|s| s.hwnd == cur) {
+                seen += 1;
+            }
+            cur = GetWindow(cur, GW_HWNDNEXT).unwrap_or_default();
+        }
+        if ok {
+            return;
+        }
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        for s in screens {
+            if !defview.0.is_null() {
+                let _ = SetWindowPos(s.hwnd, defview, 0, 0, 0, 0, flags);
+            } else {
+                let _ = SetWindowPos(s.hwnd, HWND_TOP, 0, 0, 0, 0, flags);
+            }
+        }
+        let _ = SetWindowPos(workerw, HWND_BOTTOM, 0, 0, 0, 0, flags);
+    }
 }
 
 fn teardown(screens: &mut Vec<Screen>, host: Option<Host>) {
@@ -526,6 +579,11 @@ fn visible_window_rects() -> Vec<RECT> {
         }
         let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
         if ex & WS_EX_TOOLWINDOW.0 != 0 {
+            return BOOL(1);
+        }
+        // A click-through layered overlay (screen dimmer, recorder frame,
+        // game HUD) covers nothing the user is looking at.
+        if ex & WS_EX_TRANSPARENT.0 != 0 && ex & WS_EX_LAYERED.0 != 0 {
             return BOOL(1);
         }
         let mut cloaked = 0u32;

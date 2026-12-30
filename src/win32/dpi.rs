@@ -24,7 +24,7 @@ use windows::Win32::UI::Shell::{
     QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetCursorPos, GetDesktopWindow,
+    FindWindowExW, GetAncestor, GetClassNameW, GetCursorPos, GetDesktopWindow,
     GetForegroundWindow, GetShellWindow, GetSystemMetrics, GetTopWindow, GetWindow, GetWindowLongW,
     GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, GA_ROOTOWNER,
     GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, GW_OWNER, MONITORINFOF_PRIMARY, SM_CXSCREEN, SM_CYSCREEN,
@@ -262,7 +262,7 @@ pub fn monitor_work_area(mon: &MonitorRect) -> Option<RECT> {
 pub fn native_tray_rect(mon: &MonitorRect) -> Option<RECT> {
     unsafe {
         let mut candidates: Vec<HWND> = Vec::with_capacity(4);
-        if let Ok(primary) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
+        if let Ok(primary) = crate::win32::tray_host::native_tray_window() {
             if !primary.0.is_null() {
                 candidates.push(primary);
             }

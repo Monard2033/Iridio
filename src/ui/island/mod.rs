@@ -27,7 +27,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, BringWindowToTop, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow,
+    DestroyWindow, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow,
     GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, LoadCursorW,
     PostMessageW, RegisterClassExW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GWLP_USERDATA,
@@ -525,8 +525,43 @@ pub(super) struct RenderSnapshot {
     pub(super) maximized_detected: bool,
 }
 
+/// Clipboard history for drawing: everything but the full PNG of copied
+/// images (megabytes that no drawing code reads; `Some` still marks an image).
+fn clipboard_for_drawing(items: &[ClipboardItem]) -> Vec<ClipboardItem> {
+    items
+        .iter()
+        .map(|c| ClipboardItem {
+            id: c.id,
+            text: c.text.clone(),
+            preview: c.preview.clone(),
+            timestamp: c.timestamp.clone(),
+            updated_epoch_sec: c.updated_epoch_sec,
+            pinned: c.pinned,
+            color_hex: c.color_hex.clone(),
+            is_file_list: c.is_file_list,
+            image_thumb_rgba: c.image_thumb_rgba.clone(),
+            image_png: c.image_png.as_ref().map(|_| Vec::new()),
+            image_dims: c.image_dims,
+        })
+        .collect()
+}
+
 impl RenderSnapshot {
+    /// `with_clipboard`: only the Clipboard tab draws the history, and the
+    /// snapshot is rebuilt many times a second (music, notices, animations).
+    pub(super) fn from_shared_for(s: &SharedState, monitor_key: i64, with_clipboard: bool) -> Self {
+        let mut snap = Self::from_shared_inner(s, monitor_key, with_clipboard);
+        if !with_clipboard {
+            snap.clipboard = Vec::new();
+        }
+        snap
+    }
+
     pub(super) fn from_shared(s: &SharedState, monitor_key: i64) -> Self {
+        Self::from_shared_inner(s, monitor_key, true)
+    }
+
+    fn from_shared_inner(s: &SharedState, monitor_key: i64, with_clipboard: bool) -> Self {
         let mon_st = s.monitor_state(monitor_key);
         Self {
             config: s.config.clone(),
@@ -534,7 +569,7 @@ impl RenderSnapshot {
             media: s.media.clone(),
             audio: s.audio.clone(),
             stats: s.stats.clone(),
-            clipboard: s.clipboard.clone(),
+            clipboard: if with_clipboard { clipboard_for_drawing(&s.clipboard) } else { Vec::new() },
             shelf_files: s.shelf_files.clone(),
             downloads: s.downloads.clone(),
             notifications: s.notifications.clone(),
@@ -730,6 +765,10 @@ struct IslandInner {
 
     // Snapshot cache & smooth tab / lyrics transition state
     snap_cache: Option<Rc<RenderSnapshot>>,
+    /// The cached snapshot holds the clipboard history.
+    snap_has_clip: bool,
+    /// Keep copying the history until this time (the tab fades out).
+    clip_keep_until: Option<Instant>,
     tab_t: f32,
     last_tab: Option<IslandTab>,
     tab_pill_x: Spring1,
@@ -898,6 +937,8 @@ impl IslandWindow {
             pulse_phase: 0.0,
             pulse_accum: 0.0,
             snap_cache: None,
+            snap_has_clip: false,
+            clip_keep_until: None,
             tab_t: 1.0,
             last_tab: None,
             tab_pill_x: Spring1::new(0.0),
@@ -931,7 +972,7 @@ impl IslandWindow {
         };
         let mut tray_hook = HWINEVENTHOOK::default();
         unsafe {
-            if let Ok(tray_hwnd) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
+            if let Ok(tray_hwnd) = crate::win32::tray_host::native_tray_window() {
                 if !tray_hwnd.0.is_null() {
                     SHELL_TRAY_HWND_GLOBAL
                         .compare_exchange(
@@ -2193,6 +2234,7 @@ impl IslandInner {
                     None
                 };
                 // Consume this display's own expand request (taskbar buttons, etc.)
+                s.set_island_tab_for(my_key, self.local_tab);
                 let mut pending_expand: Option<(bool, Option<IslandTab>)> = None;
                 if let Some(pos) = s
                     .island_expand_requests
@@ -2856,10 +2898,16 @@ impl IslandInner {
             let was_dirty = state_guard.dirty_island;
             // NOTE: the shared dirty flag is cleared by the main loop after *all*
             // Island instances ticked, so every display sees the same update.
+            if self.local_tab == IslandTab::Clipboard {
+                self.clip_keep_until = Some(Instant::now() + Duration::from_millis(1200));
+            }
+            let want_clip = self.local_tab == IslandTab::Clipboard
+                || self.clip_keep_until.is_some_and(|t| Instant::now() < t);
             match (&self.snap_cache, was_dirty, animating) {
-                (Some(c), false, true) => Rc::clone(c),
+                (Some(c), false, true) if self.snap_has_clip || !want_clip => Rc::clone(c),
                 _ => {
-                    let mut fresh = RenderSnapshot::from_shared(&state_guard, my_key);
+                    let mut fresh = RenderSnapshot::from_shared_for(&state_guard, my_key, want_clip);
+                    self.snap_has_clip = want_clip;
                     // This display's island keeps its own active tab.
                     fresh.active_tab = self.local_tab;
                     let fresh = Rc::new(fresh);
@@ -4833,7 +4881,12 @@ impl IslandInner {
                     .map(|s| s.running_apps.clone())
                     .unwrap_or_default();
                 if !wpn_activate::focus_agent_app(&source, &detail, &running_apps) {
-                    launch_app_by_name(&source);
+                    // Looking the app up can take seconds (Start Menu walk,
+                    // PowerShell): never on the thread that draws everything.
+                    let name = source.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("nm-launch-app".into())
+                        .spawn(move || launch_app_by_name(&name));
                 }
                 self.set_expanded(false, false);
             }

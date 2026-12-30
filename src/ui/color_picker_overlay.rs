@@ -86,6 +86,8 @@ pub struct ColorPickerOverlay {
     was_escape_down: bool,
     last_cursor: (i32, i32),
     center_rgb: [u8; 3],
+    /// Scale of the display the cursor is on (the loupe follows it).
+    scale: f32,
 }
 
 impl ColorPickerOverlay {
@@ -177,6 +179,7 @@ impl ColorPickerOverlay {
             was_escape_down: false,
             last_cursor: (i32::MIN, i32::MIN),
             center_rgb: [0, 0, 0],
+            scale: 1.0,
         })
     }
 
@@ -264,6 +267,14 @@ impl ColorPickerOverlay {
             return;
         }
 
+        let s = monitor_from_point(cx, cy).scale();
+        if (s - self.scale).abs() > 0.01 {
+            self.scale = s;
+            let _ = self.surface.resize(
+                (OVERLAY_W as f32 * s).round() as u32,
+                (OVERLAY_H as f32 * s).round() as u32,
+            );
+        }
         let (win_x, win_y) = self.compute_window_pos(cx, cy);
         self.render(win_x, win_y);
     }
@@ -296,9 +307,9 @@ impl ColorPickerOverlay {
 
     fn compute_window_pos(&self, cx: i32, cy: i32) -> (i32, i32) {
         let mon = monitor_from_point(cx, cy);
-        let w = OVERLAY_W as i32;
-        let h = OVERLAY_H as i32;
-        let offset = 18;
+        let w = (OVERLAY_W as f32 * self.scale).round() as i32;
+        let h = (OVERLAY_H as f32 * self.scale).round() as i32;
+        let offset = (18.0 * self.scale).round() as i32;
 
         let mut x = cx + offset;
         if x + w > mon.right - 6 {
@@ -368,10 +379,11 @@ impl ColorPickerOverlay {
         let hex = format!("#{cr:02X}{cg:02X}{cb:02X}");
         let center_color = Rgba::from_rgb_u8(cr, cg, cb);
 
-        let loupe_d = LOUPE_SIZE as f32;
+        let s = self.scale;
+        let loupe_d = LOUPE_SIZE as f32 * s;
         let loupe_r = loupe_d * 0.5;
-        let loupe_x = (OVERLAY_W as f32 - loupe_d) * 0.5;
-        let loupe_y = 6.0;
+        let loupe_x = (OVERLAY_W as f32 * s - loupe_d) * 0.5;
+        let loupe_y = 6.0 * s;
         let loupe_cx = loupe_x + loupe_r;
         let loupe_cy = loupe_y + loupe_r;
 
@@ -379,16 +391,16 @@ impl ColorPickerOverlay {
         let box_x = loupe_x + (PATCH_HALF as f32) * cell;
         let box_y = loupe_y + (PATCH_HALF as f32) * cell;
 
-        let pill_w = 114.0;
-        let pill_h = 28.0;
-        let pill_x = (OVERLAY_W as f32 - pill_w) * 0.5;
-        let pill_y = loupe_y + loupe_d + 10.0;
+        let pill_w = 114.0 * s;
+        let pill_h = 28.0 * s;
+        let pill_x = (OVERLAY_W as f32 * s - pill_w) * 0.5;
+        let pill_y = loupe_y + loupe_d + 10.0 * s;
 
         let _ = self.surface.draw(&self.engine, |c| {
             c.clear(Rgba::TRANSPARENT);
 
             // Soft drop shadow behind circular loupe
-            c.fill_circle(loupe_cx, loupe_cy + 2.0, loupe_r + 3.0, Rgba::BLACK.with_alpha(0.45));
+            c.fill_circle(loupe_cx, loupe_cy + 2.0 * s, loupe_r + 3.0 * s, Rgba::BLACK.with_alpha(0.45));
 
             // Circular zoomed pixel patch
             c.draw_rgba_bitmap(
@@ -416,13 +428,13 @@ impl ColorPickerOverlay {
             c.stroke_rounded_rect(box_x, box_y, cell, cell, 0.5, 0.5, 1.0, Rgba::WHITE);
 
             // Crisp 2px outer white border + inner dark rim
-            c.stroke_circle(loupe_cx, loupe_cy, loupe_r - 1.5, 1.0, Rgba::BLACK.with_alpha(0.65));
-            c.stroke_circle(loupe_cx, loupe_cy, loupe_r, 2.0, Rgba::WHITE);
+            c.stroke_circle(loupe_cx, loupe_cy, loupe_r - 1.5 * s, s, Rgba::BLACK.with_alpha(0.65));
+            c.stroke_circle(loupe_cx, loupe_cy, loupe_r, 2.0 * s, Rgba::WHITE);
 
             // Sleek dark pill below showing color swatch + #RRGGBB hex code
             c.fill_rounded_rect(
                 pill_x,
-                pill_y + 1.5,
+                pill_y + 1.5 * s,
                 pill_w,
                 pill_h,
                 pill_h * 0.5,
@@ -449,8 +461,8 @@ impl ColorPickerOverlay {
                 Rgba::WHITE.with_alpha(0.18),
             );
 
-            let swatch_r = 7.5;
-            let swatch_cx = pill_x + 16.0;
+            let swatch_r = 7.5 * s;
+            let swatch_cx = pill_x + 16.0 * s;
             let swatch_cy = pill_y + pill_h * 0.5;
             c.fill_circle(swatch_cx, swatch_cy, swatch_r, center_color);
             c.stroke_circle(
@@ -463,12 +475,12 @@ impl ColorPickerOverlay {
 
             c.draw_text(
                 &hex,
-                pill_x + 28.0,
+                pill_x + 28.0 * s,
                 pill_y,
-                pill_w - 34.0,
+                pill_w - 34.0 * s,
                 pill_h,
                 font_family,
-                12.5,
+                12.5 * s,
                 true,
                 Rgba::WHITE,
                 TextAlign::Center,

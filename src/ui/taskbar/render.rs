@@ -151,9 +151,9 @@ pub(super) fn draw_top_bar(
     };
 
     // --- LEFT SIDE: Drag grip + Start + Running/Pinned Apps ---
-    let m = HorizDockMetrics::from_height(cfg, bar.h);
+    let m = HorizDockMetrics::from_height(cfg, bar.h, k());
     let cy = bar.y + bar.h * 0.5;
-    let pad_l = 12.0 + ((bar.h - 35.0).max(0.0) / 65.0) * 6.0;
+    let pad_l = (12.0 + ((bar.h / k() - 35.0).max(0.0) / 65.0) * 6.0) * k();
     let mut x = left_wing.x + pad_l;
 
     // Drag/Detach grip
@@ -181,7 +181,7 @@ pub(super) fn draw_top_bar(
     let clock_w = if bar.h >= 40.0 {
         m.clock_w
     } else {
-        m.clock_w.max(122.0)
+        m.clock_w.max(122.0 * k())
     };
     let right_reserve = m.bell_w
         + clock_w
@@ -221,7 +221,7 @@ pub(super) fn draw_top_bar(
     }
 
     // Subtle divider
-    let div_h = (bar.h * 0.56).clamp(18.0, 48.0);
+    let div_h = (bar.h * 0.56).clamp(18.0 * k(), 48.0 * k());
     c.fill_rect(x, cy - div_h * 0.5, 1.0, div_h, p.border);
     x += 9.0;
 
@@ -323,7 +323,7 @@ pub(super) fn draw_top_bar(
     }
 
     // 2. Clock & Date pill
-    let pill_h = (bar.h - 4.0).clamp(28.0, 60.0);
+    let pill_h = (bar.h - 4.0).clamp(28.0 * k(), 60.0 * k());
     let clock_rect = RectF::new(rx - clock_w, cy - pill_h * 0.5, clock_w, pill_h);
     if clock_rect.x >= min_right_x {
         draw_clock_pill(
@@ -501,7 +501,7 @@ pub(super) fn draw_horizontal_dock(
         tooltip: None,
     });
 
-    let m = HorizDockMetrics::from_height(cfg, bar.h);
+    let m = HorizDockMetrics::from_height(cfg, bar.h, k());
     let cy = bar.y + bar.h * 0.5;
     let mut x = bar.x + m.pad_x;
 
@@ -577,7 +577,7 @@ pub(super) fn draw_horizontal_dock(
         );
     }
 
-    let div_h = (bar.h * 0.56).clamp(18.0, 48.0);
+    let div_h = (bar.h * 0.56).clamp(18.0 * k(), 48.0 * k());
     c.fill_rect(x, cy - div_h * 0.5, 1.0, div_h, p.border);
     x += 8.0;
 
@@ -656,7 +656,7 @@ pub(super) fn draw_horizontal_dock(
         rx -= m.bell_w + 4.0;
     }
 
-    let pill_h = (bar.h - 7.0).clamp(26.0, 50.0);
+    let pill_h = (bar.h - 7.0).clamp(26.0 * k(), 50.0 * k());
     let clock = RectF::new(rx - m.clock_w, cy - pill_h * 0.5, m.clock_w, pill_h);
     if clock.x >= min_rx {
         draw_clock_pill(
@@ -835,7 +835,7 @@ pub(super) fn draw_vertical_dock(
         tooltip: None,
     });
 
-    let m = VertDockMetrics::from_width(cfg, bar.w);
+    let m = VertDockMetrics::from_width(cfg, bar.w, k());
     let cx = bar.x + bar.w * 0.5;
     let mut y = bar.y + m.pad_y;
 
@@ -872,7 +872,7 @@ pub(super) fn draw_vertical_dock(
     });
     y += m.start_sz + 5.0;
 
-    let div_w = (bar.w * 0.45).clamp(16.0, 48.0);
+    let div_w = (bar.w * 0.45).clamp(16.0 * k(), 48.0 * k());
     c.fill_rect(cx - div_w * 0.5, y, div_w, 1.0, p.border);
     y += 7.0;
 
@@ -974,8 +974,8 @@ pub(super) fn draw_vertical_dock(
         if is_hovered(hover_pos, clock) {
             c.fill_rounded_rect(clock.x, clock.y, clock.w, clock.h, 8.0, 8.0, p.card_hover);
         }
-        let time_fs = (m.clock_w * 0.25).clamp(9.5, 19.0);
-        let date_fs = (m.clock_w * 0.19).clamp(8.0, 15.5);
+        let time_fs = (m.clock_w * 0.25).clamp(9.5 * k(), 19.0 * k());
+        let date_fs = (m.clock_w * 0.19).clamp(8.0 * k(), 15.5 * k());
         let top_h = m.clock_h * 0.52;
         let bot_h = m.clock_h - top_h;
         c.draw_text(
@@ -1052,8 +1052,8 @@ pub(super) fn draw_vertical_dock(
                 p.card
             };
             c.fill_rounded_rect(met.x, met.y, met.w, met.h, 8.0, 8.0, bg);
-            let cpu_fs = (m.met_w * 0.24).clamp(9.5, 17.5);
-            let ram_fs = (m.met_w * 0.21).clamp(9.0, 15.5);
+            let cpu_fs = (m.met_w * 0.24).clamp(9.5 * k(), 17.5 * k());
+            let ram_fs = (m.met_w * 0.21).clamp(9.0 * k(), 15.5 * k());
             let half_h = m.met_h * 0.5;
             c.draw_text(
                 &format!("{:.0}%", cpu_pct),
@@ -1108,7 +1108,7 @@ pub(super) fn draw_vertical_dock(
                 },
                 med.x + med.w * 0.5,
                 med.y + med.h * 0.5,
-                (m.btn_sz * 0.46).clamp(11.0, 24.0),
+                (m.btn_sz * 0.46).clamp(11.0 * k(), 24.0 * k()),
                 p.text_primary,
                 1.4,
             );
@@ -1188,12 +1188,12 @@ fn draw_drag_grip(
     };
     let cx = r.x + r.w * 0.5;
     let cy = r.y + r.h * 0.5;
-    let icon_sz = (r.w.min(r.h) * 0.65).clamp(12.0, 26.0);
+    let icon_sz = (r.w.min(r.h) * 0.65).clamp(12.0 * k(), 26.0 * k());
     draw_icon(c, IconId::DragGrip, cx, cy, icon_sz, col, 1.45);
 }
 
 fn draw_start_button(c: &Canvas<'_>, p: &SurfacePalette, r: RectF, hovered: bool) {
-    let rad = (r.w.min(r.h) * 0.28).clamp(6.0, 14.0);
+    let rad = (r.w.min(r.h) * 0.28).clamp(6.0 * k(), 14.0 * k());
     let bg = if hovered {
         p.card_hover
     } else {
@@ -1205,7 +1205,7 @@ fn draw_start_button(c: &Canvas<'_>, p: &SurfacePalette, r: RectF, hovered: bool
     } else {
         p.text_primary
     };
-    let icon_sz = (r.w.min(r.h) * 0.58).clamp(14.0, 36.0);
+    let icon_sz = (r.w.min(r.h) * 0.58).clamp(14.0 * k(), 36.0 * k());
     draw_icon(
         c,
         IconId::StartGrid,
@@ -1230,7 +1230,7 @@ fn draw_app_slot(
     drag_source: bool,
 ) {
     let slot_min = r.w.min(r.h);
-    let rad = (slot_min * 0.26).clamp(6.0, 14.0);
+    let rad = (slot_min * 0.26).clamp(6.0 * k(), 14.0 * k());
     if drag_source {
         c.fill_rounded_rect(r.x, r.y, r.w, r.h, rad, rad, p.accent.with_alpha(0.18));
         c.stroke_rounded_rect(
@@ -1269,13 +1269,13 @@ fn draw_app_slot(
         );
     }
 
-    let base_icon = (slot_min * 0.72).clamp(16.0, 68.0);
+    let base_icon = (slot_min * 0.72).clamp(16.0 * k(), 68.0 * k());
     let icon_size = if hovered {
-        (base_icon + (slot_min * 0.08).clamp(1.5, 4.5)).min(slot_min - 3.5)
+        (base_icon + (slot_min * 0.08).clamp(1.5 * k(), 4.5 * k())).min(slot_min - 3.5)
     } else {
         base_icon
     };
-    let pill_nudge = (slot_min * 0.032).clamp(0.75, 1.5);
+    let pill_nudge = (slot_min * 0.032).clamp(0.75 * k(), 1.5 * k());
     let mut ix = r.x + (r.w - icon_size) * 0.5;
     let mut iy = r.y + (r.h - icon_size) * 0.5;
     if vertical {
@@ -1294,7 +1294,7 @@ fn draw_app_slot(
     } else {
         // Fallback crisp monochrome monogram pill
         let badge_col = if app.is_active { p.ink(0.18) } else { p.card };
-        let badge_r = (icon_size * 0.24).clamp(4.0, 12.0);
+        let badge_r = (icon_size * 0.24).clamp(4.0 * k(), 12.0 * k());
         c.fill_rounded_rect(ix, iy, icon_size, icon_size, badge_r, badge_r, badge_col);
         c.stroke_rounded_rect(
             ix, iy, icon_size, icon_size, badge_r, badge_r, 1.0, p.border,
@@ -1312,7 +1312,7 @@ fn draw_app_slot(
             icon_size,
             icon_size,
             font,
-            (icon_size * 0.56).clamp(11.0, 32.0),
+            (icon_size * 0.56).clamp(11.0 * k(), 32.0 * k()),
             true,
             p.text_primary,
             TextAlign::Center,
@@ -1326,7 +1326,7 @@ fn draw_app_slot(
         } else {
             app.group.len().to_string()
         };
-        let bh = (slot_min * 0.34).clamp(11.0, 18.0);
+        let bh = (slot_min * 0.34).clamp(11.0 * k(), 18.0 * k());
         let bw = if label.len() > 1 { bh * 1.45 } else { bh };
         let bx = (ix + icon_size - bw * 0.62).min(r.x + r.w - bw);
         let by = (iy - bh * 0.30).max(r.y);
@@ -1347,7 +1347,7 @@ fn draw_app_slot(
             bw,
             bh,
             font,
-            (bh * 0.66).clamp(8.0, 12.0),
+            (bh * 0.66).clamp(8.0 * k(), 12.0 * k()),
             true,
             Rgba::WHITE,
             TextAlign::Center,
@@ -1364,9 +1364,9 @@ fn draw_app_slot(
             p.ink(0.50)
         };
         let pill_len = if app.is_active {
-            (slot_min * 0.38).clamp(10.0, 24.0)
+            (slot_min * 0.38).clamp(10.0 * k(), 24.0 * k())
         } else {
-            (slot_min * 0.14).clamp(4.0, 8.0)
+            (slot_min * 0.14).clamp(4.0 * k(), 8.0 * k())
         };
         if vertical {
             let ind_x = if indicator_on_inner {
@@ -1410,7 +1410,7 @@ fn draw_media_pill(
     title: &str,
     hovered: bool,
 ) {
-    let rad = (r.h * 0.28).clamp(6.0, 12.0);
+    let rad = (r.h * 0.28).clamp(6.0 * k(), 12.0 * k());
     let bg = if hovered {
         p.card_hover
     } else if playing {
@@ -1419,19 +1419,19 @@ fn draw_media_pill(
         p.card
     };
     c.fill_rounded_rect(r.x, r.y, r.w, r.h, rad, rad, bg);
-    let icon_sz = (r.h * 0.48).clamp(12.0, 21.0);
-    let fs = (r.h * 0.34).clamp(11.5, 16.0);
+    let icon_sz = (r.h * 0.48).clamp(12.0 * k(), 21.0 * k());
+    let fs = (r.h * 0.34).clamp(11.5 * k(), 16.0 * k());
     draw_icon(
         c,
         if playing { IconId::Pause } else { IconId::Play },
-        r.x + (r.h * 0.48).clamp(13.0, 22.0),
+        r.x + (r.h * 0.48).clamp(13.0 * k(), 22.0 * k()),
         r.y + r.h * 0.5,
         icon_sz,
         p.text_primary,
         1.45,
     );
     let label = if title.is_empty() { "Media" } else { title };
-    let text_x = (r.h * 0.82).clamp(24.0, 40.0);
+    let text_x = (r.h * 0.82).clamp(24.0 * k(), 40.0 * k());
     c.draw_text(
         label,
         r.x + text_x,
@@ -1455,23 +1455,23 @@ fn draw_metrics_pill(
     ram: f32,
     hovered: bool,
 ) {
-    let rad = (r.h * 0.28).clamp(6.0, 12.0);
+    let rad = (r.h * 0.28).clamp(6.0 * k(), 12.0 * k());
     let bg = if hovered { p.card_hover } else { p.card };
     c.fill_rounded_rect(r.x, r.y, r.w, r.h, rad, rad, bg);
-    let icon_sz = (r.h * 0.48).clamp(13.0, 22.0);
+    let icon_sz = (r.h * 0.48).clamp(13.0 * k(), 22.0 * k());
     draw_icon(
         c,
         IconId::Cpu,
-        r.x + (r.h * 0.46).clamp(13.0, 21.0),
+        r.x + (r.h * 0.46).clamp(13.0 * k(), 21.0 * k()),
         r.y + r.h * 0.5,
         icon_sz,
         p.text_secondary,
         1.4,
     );
     let txt = format!("{:.0}% · {:.0}%", cpu, ram);
-    let text_x = (r.h * 0.78).clamp(22.0, 36.0);
+    let text_x = (r.h * 0.78).clamp(22.0 * k(), 36.0 * k());
     let avail_w = (r.w - text_x - 6.0).max(16.0);
-    let fs = (r.h * 0.34).clamp(11.5, 16.0).min(avail_w / 5.4);
+    let fs = (r.h * 0.34).clamp(11.5 * k(), 16.0 * k()).min(avail_w / 5.4);
     c.draw_text(
         &txt,
         r.x + text_x,
@@ -1487,7 +1487,7 @@ fn draw_metrics_pill(
 }
 
 fn draw_volume_button(c: &Canvas<'_>, p: &SurfacePalette, r: RectF, muted: bool, hovered: bool) {
-    let rad = (r.w.min(r.h) * 0.26).clamp(6.0, 13.0);
+    let rad = (r.w.min(r.h) * 0.26).clamp(6.0 * k(), 13.0 * k());
     if hovered {
         c.fill_rounded_rect(r.x, r.y, r.w, r.h, rad, rad, p.card_hover);
     }
@@ -1510,7 +1510,7 @@ fn draw_volume_button(c: &Canvas<'_>, p: &SurfacePalette, r: RectF, muted: bool,
 }
 
 fn draw_dock_button(c: &Canvas<'_>, p: &SurfacePalette, r: RectF, detached: bool, hovered: bool) {
-    let rad = (r.w.min(r.h) * 0.26).clamp(6.0, 13.0);
+    let rad = (r.w.min(r.h) * 0.26).clamp(6.0 * k(), 13.0 * k());
     let bg = if hovered {
         p.card_hover
     } else if detached {
@@ -1541,7 +1541,7 @@ fn draw_dock_button(c: &Canvas<'_>, p: &SurfacePalette, r: RectF, detached: bool
 }
 
 fn draw_apps_button(c: &Canvas<'_>, p: &SurfacePalette, r: RectF, open: bool, hovered: bool) {
-    let rad = (r.w.min(r.h) * 0.26).clamp(6.0, 13.0);
+    let rad = (r.w.min(r.h) * 0.26).clamp(6.0 * k(), 13.0 * k());
     if open {
         c.fill_rounded_rect(
             r.x,
@@ -1812,7 +1812,7 @@ fn draw_rotate_button(
     is_vertical: bool,
     hovered: bool,
 ) {
-    let rad = (r.w.min(r.h) * 0.26).clamp(6.0, 12.0);
+    let rad = (r.w.min(r.h) * 0.26).clamp(6.0 * k(), 12.0 * k());
     if hovered {
         c.fill_rounded_rect(r.x, r.y, r.w, r.h, rad, rad, p.card_hover);
     }
@@ -1821,7 +1821,7 @@ fn draw_rotate_button(
     } else {
         p.text_secondary
     };
-    let icon_sz = (r.w.min(r.h) * 0.56).clamp(13.0, 28.0);
+    let icon_sz = (r.w.min(r.h) * 0.56).clamp(13.0 * k(), 28.0 * k());
     draw_icon(
         c,
         if is_vertical {
@@ -1854,7 +1854,7 @@ fn draw_network_button(
     net: &NetworkStatus,
     hovered: bool,
 ) {
-    let rad = (r.w.min(r.h) * 0.26).clamp(6.0, 13.0);
+    let rad = (r.w.min(r.h) * 0.26).clamp(6.0 * k(), 13.0 * k());
     if hovered {
         c.fill_rounded_rect(r.x, r.y, r.w, r.h, rad, rad, p.card_hover);
     }
@@ -1865,7 +1865,7 @@ fn draw_network_button(
     };
     let off = on.with_alpha(0.25);
     let sz = tray_icon_px(r);
-    let stroke = (sz * 0.095).clamp(1.25, 2.2);
+    let stroke = (sz * 0.095).clamp(1.25 * k(), 2.2 * k());
     let cx = r.x + r.w * 0.5;
     let cy = r.y + r.h * 0.5;
 
@@ -1909,7 +1909,7 @@ fn draw_network_button(
     let _ = stroke;
 
     if net.kind != NetworkKind::Disconnected && !net.internet {
-        let dot = (sz * 0.17).max(3.0);
+        let dot = (sz * 0.17).max(3.0 * k());
         let dx = cx + sz * 0.42;
         let dy = cy - sz * 0.34;
         c.fill_circle(dx, dy, dot + 1.2, p.bg);
@@ -1926,14 +1926,14 @@ fn draw_clock_pill(
     date_str: &str,
     hovered: bool,
 ) {
-    let rad = (r.h * 0.28).clamp(6.0, 13.0);
+    let rad = (r.h * 0.28).clamp(6.0 * k(), 13.0 * k());
     if hovered {
         c.fill_rounded_rect(r.x, r.y, r.w, r.h, rad, rad, p.card_hover);
     }
     let avail_w = (r.w - 8.0).max(20.0);
     if r.h >= 33.0 {
-        let time_fs = (r.h * 0.44).clamp(13.5, 25.0).min(avail_w * 0.27);
-        let date_fs = (r.h * 0.33).clamp(11.0, 18.5).min(avail_w * 0.21);
+        let time_fs = (r.h * 0.44).clamp(13.5 * k(), 25.0 * k()).min(avail_w * 0.27);
+        let date_fs = (r.h * 0.33).clamp(11.0 * k(), 18.5 * k()).min(avail_w * 0.21);
         let top_h = r.h * 0.54;
         let bot_h = r.h - top_h;
         c.draw_text(
@@ -1962,7 +1962,7 @@ fn draw_clock_pill(
         );
     } else {
         let txt = format!("{time_str} · {date_str}");
-        let fs = (r.h * 0.45).clamp(12.0, 15.0).min(avail_w / 7.5);
+        let fs = (r.h * 0.45).clamp(12.0 * k(), 15.0 * k()).min(avail_w / 7.5);
         c.draw_text(
             &txt,
             r.x + 4.0,
@@ -1987,7 +1987,7 @@ fn draw_bell_button(
     agent_attention: bool,
     hovered: bool,
 ) {
-    let rad = (r.w.min(r.h) * 0.26).clamp(6.0, 13.0);
+    let rad = (r.w.min(r.h) * 0.26).clamp(6.0 * k(), 13.0 * k());
     if hovered {
         c.fill_rounded_rect(r.x, r.y, r.w, r.h, rad, rad, p.card_hover);
     }
@@ -2003,7 +2003,7 @@ fn draw_bell_button(
 
     if notif_count > 0 || agent_attention {
         let badge_off = icon_sz * 0.40;
-        let badge_r = (icon_sz * 0.36).clamp(5.0, 9.0);
+        let badge_r = (icon_sz * 0.36).clamp(5.0 * k(), 9.0 * k());
         let bx = cx + badge_off;
         let by = cy - badge_off;
         c.fill_circle(bx, by, badge_r, Rgba::WHITE);
@@ -2020,7 +2020,7 @@ fn draw_bell_button(
                 badge_r * 2.0,
                 badge_r * 2.0,
                 font,
-                (badge_r * 1.45).clamp(8.5, 13.0),
+                (badge_r * 1.45).clamp(8.5 * k(), 13.0 * k()),
                 true,
                 Rgba::from_hex(0x060608),
                 TextAlign::Center,
@@ -2158,6 +2158,12 @@ pub(super) fn draw_floating_badge(
     );
 }
 
+/// Display scale of the bar being drawn: the pixel limits in this file are
+/// written for 100 % and multiplied by it.
+fn k() -> f32 {
+    taskbar_res_scale()
+}
+
 fn is_hovered(hover: Option<(f32, f32)>, r: RectF) -> bool {
     hover.map(|(x, y)| r.contains(x, y)).unwrap_or(false)
 }
@@ -2171,7 +2177,7 @@ pub(super) struct TrayExtras {
 }
 
 fn lang_font_size(m: &HorizDockMetrics) -> f32 {
-    ((m.btn_sz + 7.0) * TRAY_ICON_FRACTION * TRAY_TEXT_SCALE).clamp(10.0, 19.0)
+    ((m.btn_sz + 7.0) * TRAY_ICON_FRACTION * TRAY_TEXT_SCALE).clamp(10.0 * k(), 19.0 * k())
 }
 
 fn lang_width(c: &Canvas<'_>, font: &str, m: &HorizDockMetrics, lang: &InputLang) -> f32 {
@@ -2204,11 +2210,11 @@ fn draw_lang_button(
     lang: &InputLang,
     hovered: bool,
 ) {
-    let r = (rect.h * 0.28).min(9.0);
+    let r = (rect.h * 0.28).min(9.0 * k());
     if hovered {
         c.fill_rounded_rect(rect.x, rect.y, rect.w, rect.h, r, r, p.ink(0.10));
     }
-    let size = (tray_icon_px(rect) * TRAY_TEXT_SCALE).clamp(10.0, 19.0);
+    let size = (tray_icon_px(rect) * TRAY_TEXT_SCALE).clamp(10.0 * k(), 19.0 * k());
     c.draw_text(
         &lang.code,
         rect.x,
@@ -2237,7 +2243,7 @@ fn draw_battery_button(
     charging: bool,
     hovered: bool,
 ) {
-    let r = (rect.h * 0.28).min(9.0);
+    let r = (rect.h * 0.28).min(9.0 * k());
     if hovered {
         c.fill_rounded_rect(rect.x, rect.y, rect.w, rect.h, r, r, p.ink(0.10));
     }
@@ -2255,7 +2261,7 @@ fn draw_battery_button(
     let body_h = icon * 0.64;
     let bx = rect.x + 7.0;
     let by = rect.y + (rect.h - body_h) * 0.5;
-    let stroke = (rect.h * 0.045).clamp(1.0, 1.6);
+    let stroke = (rect.h * 0.045).clamp(1.0 * k(), 1.6 * k());
     c.stroke_rounded_rect(bx, by, body_w, body_h, 2.5, 2.5, stroke, p.text_secondary);
     c.fill_rounded_rect(
         bx + body_w + 0.5,
@@ -2313,7 +2319,7 @@ fn draw_battery_button(
         );
     }
     let text_x = bx + body_w + 5.0;
-    let size = (icon * TRAY_TEXT_SCALE).clamp(10.0, 19.0);
+    let size = (icon * TRAY_TEXT_SCALE).clamp(10.0 * k(), 19.0 * k());
     c.draw_text(
         &format!("{:.0}%", pct.clamp(0.0, 100.0)),
         text_x,
@@ -2349,7 +2355,7 @@ const TRAY_ICON_FRACTION: f32 = 0.40;
 /// Right-zone tray icons share one size derived from the bar height (the
 /// button is `bar_h - 7`).
 fn tray_icon_px(r: RectF) -> f32 {
-    ((r.h + 7.0) * TRAY_ICON_FRACTION).clamp(11.0, 30.0)
+    ((r.h + 7.0) * TRAY_ICON_FRACTION).clamp(11.0 * k(), 30.0 * k())
 }
 
 /// Windows' own icon font: Segoe Fluent Icons (Windows 11), MDL2 as fallback.
@@ -2423,10 +2429,10 @@ fn draw_vdesktop_pills(
     regions: &mut Vec<HitRegion>,
 ) -> f32 {
     let range = vdesktop_visible_range(info.count, info.current_index);
-    let pill_h = (m.btn_sz * 0.78).clamp(20.0, 36.0);
-    let base_w = (pill_h * 0.96).clamp(20.0, 34.0);
-    let rad = (pill_h * 0.34).clamp(5.0, 10.0);
-    let fs = (pill_h * 0.48).clamp(10.0, 16.0);
+    let pill_h = (m.btn_sz * 0.78).clamp(20.0 * k(), 36.0 * k());
+    let base_w = (pill_h * 0.96).clamp(20.0 * k(), 34.0 * k());
+    let rad = (pill_h * 0.34).clamp(5.0 * k(), 10.0 * k());
+    let fs = (pill_h * 0.48).clamp(10.0 * k(), 16.0 * k());
     let gap = 3.0;
     let mut drew_any = false;
 

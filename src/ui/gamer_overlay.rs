@@ -16,7 +16,7 @@ use crate::config::{AppConfig, SurfaceStyle, TaskbarPosition};
 use crate::state::{AppState, SystemStats};
 use crate::theme::{resolve_font_family, Rgba, SurfacePalette};
 use crate::win32::d2d::{Canvas, D2dEngine, LayeredSurface, TextAlign};
-use crate::win32::dpi::primary_monitor;
+use crate::win32::dpi::{all_monitors, monitor_key, primary_monitor};
 use crate::win32::set_capture_exclusion;
 
 static REGISTER_OVERLAY_CLASS: Once = Once::new();
@@ -64,6 +64,7 @@ pub struct GamerOverlayWindow {
     last_capture_excluded: bool,
     last_surface_style: Option<SurfaceStyle>,
     last_top_offset: i32,
+    last_mon_key: i64,
 }
 
 impl GamerOverlayWindow {
@@ -109,6 +110,7 @@ impl GamerOverlayWindow {
             last_capture_excluded: initial_exclude,
             last_surface_style: None,
             last_top_offset: -1,
+            last_mon_key: i64::MIN,
         })
     }
 
@@ -122,11 +124,11 @@ impl GamerOverlayWindow {
 
     /// Update visibility and redraw telemetry only when stats or configuration actually changed.
     pub fn tick(&mut self) {
-        let (cfg, stats, fullscreen, dirty) = match self.state.lock() {
+        let (cfg, stats, fullscreen, fs_key, dirty) = match self.state.lock() {
             Ok(mut s) => {
                 let d = s.dirty_overlay;
                 s.dirty_overlay = false;
-                (s.config.clone(), s.stats.clone(), s.any_fullscreen(), d)
+                (s.config.clone(), s.stats.clone(), s.any_fullscreen(), s.fullscreen_monitor_key(), d)
             }
             Err(_) => return,
         };
@@ -147,18 +149,24 @@ impl GamerOverlayWindow {
             return;
         }
 
-        let mon = primary_monitor();
+        // On the display that runs the fullscreen app (the HUD used to stay on
+        // the primary display, at the primary's scale); otherwise the primary.
+        let mon = fs_key
+            .and_then(|k| all_monitors().into_iter().find(|m| monitor_key(m) == k))
+            .unwrap_or_else(primary_monitor);
         let scale = mon.scale();
+        let mon_key = monitor_key(&mon);
 
         let top_offset_logical =
             if cfg.taskbar_enabled && cfg.taskbar_position == TaskbarPosition::Top && !fullscreen {
-                cfg.taskbar_horizontal_height.clamp(35, 100) as i32 + 17
+                cfg.taskbar_horizontal_height.clamp(35, 60) as i32 + 17
             } else {
                 10
             };
 
         let style_changed = self.last_surface_style != Some(cfg.surface);
-        let pos_changed = self.last_top_offset != top_offset_logical;
+        let pos_changed = self.last_top_offset != top_offset_logical || self.last_mon_key != mon_key;
+        self.last_mon_key = mon_key;
 
         if !dirty && self.visible && !style_changed && !pos_changed {
             return;

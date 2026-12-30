@@ -1,4 +1,4 @@
-## Iridio v0.9.2
+## Iridio v0.9.3
 
 Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**, **Detachable & Top-Bar-Dockable Taskbar**, **Live Wallpapers** and **Desktop Utility Suite** built in pure Rust + Win32 + Direct2D/DirectWrite.
 
@@ -6,9 +6,9 @@ Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**,
 
 ---
 
-### What's New in v0.9.2
+### What's New in v0.9.3
 
-Twenty-two changes since v0.7.0, one version step each (the patch number rolls over after 9):
+Twenty-three changes since v0.7.0, one version step each (the patch number rolls over after 9):
 
 - **0.7.1 · Fix:** clicked agent, call and notification windows come to the front.
 - **0.7.2 · Manual alarms** in the island Timer tab.
@@ -36,6 +36,7 @@ The last five ship together in one commit:
 - **0.9.0 · Fix:** maximized apps that draw over their own invisible window border (e.g. AnyDesk) no longer touch the taskbar; Iridio clips them to the reserved work area while they stay maximized and gives the full window back when restored or moved.
 - **0.9.1 · Feature:** new Nebula live-wallpaper scene (warm and cool gas clouds, dust lanes and sharp stars with spikes), smoother edges in Smoke and Pour, and GPU scenes drawn straight with Direct3D on a flip-model swap chain (key frames stay on the GPU, one full-screen pass per frame, no flicker); the wallpaper runs at 30/20/12 fps for Fluid/Balanced/Battery Saver, cutting GPU use from ~40% to ~12% at Fluid. New iridescent ring app icon in the exe, installer and tray.
 - **0.9.2 · Fix:** switching the live wallpaper from a GPU scene (Silk, Smoke, Pour, Nebula) to Aurora, Waves or Bokeh no longer freezes on the last frame; Iridio makes fresh wallpaper windows for the Direct2D scenes.
+- **0.9.3 · Audit:** live tray icons in Background apps, sharp icons at every scale, taskbar proportions kept at 125 %, wallpaper on every display, softer window previews, crash and multi-monitor fixes.
 - **Releases:** a push to `main` with a new version in `Cargo.toml` now builds and publishes that release (and its tag) automatically.
 
 ### Previous Highlights (v0.7.0)

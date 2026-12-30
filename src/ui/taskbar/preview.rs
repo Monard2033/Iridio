@@ -28,7 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW,
     IDC_HAND, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_ERASEBKGND,
     WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_SETCURSOR, WNDCLASSEXW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, KillTimer, SetTimer,
+    SetLayeredWindowAttributes, LWA_ALPHA, WM_TIMER, WS_EX_LAYERED,
 };
 
 use crate::config::TaskbarPosition;
@@ -40,6 +41,11 @@ use crate::win32::taskbar_ctrl::{close_window, extract_path_icon_rgba, focus_hwn
 
 /// Close this long after the cursor left the button, the popup and the gap.
 const LEAVE_GRACE_MS: u128 = 320;
+/// Soft fade-in when the popup opens.
+const FADE_MS: f32 = 160.0;
+const FADE_TIMER: usize = 7;
+/// Windows' "no border" value for `DWMWA_BORDER_COLOR`.
+const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
 
 struct Card {
     hwnd: isize,
@@ -68,6 +74,8 @@ struct Inner {
     hover: Option<(f32, f32)>,
     tracking: bool,
     left_at: Option<Instant>,
+    /// When the current fade-in started (None once fully shown).
+    fade_from: Option<Instant>,
 }
 
 pub(super) struct PreviewPopup {
@@ -111,7 +119,7 @@ impl PreviewPopup {
         let hinst = unsafe { GetModuleHandleW(None) }.ok()?;
         let hwnd = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
                 w!("IridioPreviewPopup"),
                 w!("Iridio Window Preview"),
                 WS_POPUP,
@@ -127,6 +135,9 @@ impl PreviewPopup {
         }
         .ok()?;
         crate::win32::set_capture_exclusion(hwnd, exclude_from_capture);
+        unsafe {
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+        }
         unsafe {
             let pref = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
@@ -152,6 +163,7 @@ impl PreviewPopup {
             hover: None,
             tracking: false,
             left_at: None,
+            fade_from: None,
         }));
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::as_ptr(&inner) as isize);
@@ -161,6 +173,11 @@ impl PreviewPopup {
 
     pub(super) fn is_visible(&self) -> bool {
         self.inner.borrow().visible
+    }
+
+    /// Still fading in (a shown preview is a static picture).
+    pub(super) fn is_fading(&self) -> bool {
+        self.inner.try_borrow().map(|i| i.fade_from.is_some()).unwrap_or(false)
     }
 
     /// Showing the windows of `group` (or still the same ones)?
@@ -187,6 +204,7 @@ impl PreviewPopup {
         font: &str,
     ) {
         let mut i = self.inner.borrow_mut();
+        let was_visible = i.visible;
         i.clear_thumbs();
         let windows: Vec<isize> = group
             .iter()
@@ -305,13 +323,19 @@ impl PreviewPopup {
                 &dark as *const _ as *const c_void,
                 size_of::<BOOL>() as u32,
             );
-            let border = colorref(i.palette.border);
+            // No outline: like the native preview, only the rounded edge and
+            // the system shadow.
+            let border = COLORREF(DWMWA_COLOR_NONE);
             let _ = DwmSetWindowAttribute(
                 dest,
                 DWMWA_BORDER_COLOR,
                 &border as *const _ as *const c_void,
                 size_of::<COLORREF>() as u32,
             );
+            if !was_visible {
+                // Start transparent; the fade timer brings it up.
+                let _ = SetLayeredWindowAttributes(dest, COLORREF(0), 0, LWA_ALPHA);
+            }
             let _ = SetWindowPos(
                 dest,
                 HWND_TOPMOST,
@@ -332,6 +356,13 @@ impl PreviewPopup {
         }
         i.visible = true;
         i.redraw();
+        if !was_visible {
+            i.fade_from = Some(Instant::now());
+            i.set_thumb_opacity(0);
+            unsafe {
+                SetTimer(dest, FADE_TIMER, 15, None);
+            }
+        }
     }
 
     pub(super) fn hide(&mut self) {
@@ -385,8 +416,47 @@ impl Inner {
         }
     }
 
+    /// Advance the fade-in; true while it still runs.
+    fn fade_step(&mut self) -> bool {
+        let Some(t0) = self.fade_from else {
+            return false;
+        };
+        let t = (t0.elapsed().as_secs_f32() * 1000.0 / FADE_MS).clamp(0.0, 1.0);
+        let e = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t); // ease-out cubic
+        let a = (e * 255.0).round() as u8;
+        unsafe {
+            let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), a, LWA_ALPHA);
+        }
+        self.set_thumb_opacity(a);
+        if t >= 1.0 {
+            self.fade_from = None;
+            return false;
+        }
+        true
+    }
+
+    /// DWM draws thumbnails on top of the window, outside its layered alpha.
+    fn set_thumb_opacity(&self, a: u8) {
+        for c in &self.cards {
+            if c.thumb != 0 {
+                let props = DWM_THUMBNAIL_PROPERTIES {
+                    dwFlags: DWM_TNP_OPACITY,
+                    opacity: a,
+                    ..Default::default()
+                };
+                unsafe {
+                    let _ = DwmUpdateThumbnailProperties(c.thumb, &props);
+                }
+            }
+        }
+    }
+
     fn hide(&mut self) {
         self.clear_thumbs();
+        self.fade_from = None;
+        unsafe {
+            let _ = KillTimer(self.hwnd, FADE_TIMER);
+        }
         self.visible = false;
         self.group_key.clear();
         self.hover = None;
@@ -591,6 +661,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
     let cell = &*ptr;
     match msg {
+        WM_TIMER if wp.0 == FADE_TIMER => {
+            let running = cell.try_borrow_mut().map(|mut i| i.fade_step()).unwrap_or(true);
+            if !running {
+                let _ = KillTimer(hwnd, FADE_TIMER);
+            }
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             if let Ok(mut i) = cell.try_borrow_mut() {
                 let (x, y) = lparam_xy(lp);

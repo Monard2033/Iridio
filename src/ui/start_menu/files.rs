@@ -212,7 +212,10 @@ pub(super) fn short_parent(path: &str) -> String {
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
     if let Ok(home) = std::env::var("USERPROFILE") {
-        if parent.len() > home.len() && parent[..home.len()].eq_ignore_ascii_case(&home) {
+        // `get`: the cut may fall inside a letter with a diacritic.
+        if parent.len() > home.len()
+            && parent.get(..home.len()).is_some_and(|p| p.eq_ignore_ascii_case(&home))
+        {
             return parent[home.len()..].trim_start_matches('\\').to_string();
         }
     }

@@ -31,7 +31,14 @@ pub(super) struct HorizDockMetrics {
 }
 
 impl HorizDockMetrics {
-    pub(super) fn from_height(cfg: &AppConfig, bar_h: f32) -> Self {
+    /// `bar_h` is in physical pixels and `s` is the display scale. The layout
+    /// is worked out for the bar's logical height and then multiplied by `s`,
+    /// so every part keeps the same proportions at 100 %, 125 % or 200 %
+    /// (the limits below used to be applied to physical pixels, which made
+    /// the clock, buttons and pills smaller on a scaled display).
+    pub(super) fn from_height(cfg: &AppConfig, bar_h: f32, s: f32) -> Self {
+        let s = s.max(0.25);
+        let bar_h = bar_h / s;
         let detached = cfg.taskbar_position == TaskbarPosition::Detached;
         let t = ((bar_h - 35.0) / 65.0).clamp(0.0, 1.0);
         let pad_x = if !detached && cfg.taskbar_style == IslandShape::Cutout {
@@ -49,17 +56,17 @@ impl HorizDockMetrics {
             118.0 + t * 20.0
         };
         Self {
-            pad_x,
-            grip_w: 16.0 + t * 6.0,
-            rot_w: btn_sz.min(48.0),
-            btn_sz,
-            slot_sz,
-            slot_pitch: slot_sz + (3.0 + t * 5.0),
-            bell_w: btn_sz,
-            clock_w,
-            metrics_w: 116.0 + t * 46.0,
-            media_max_w: 136.0 + t * 56.0,
-            strip_w: 14.0 + t * 4.0,
+            pad_x: pad_x * s,
+            grip_w: (16.0 + t * 6.0) * s,
+            rot_w: btn_sz.min(48.0) * s,
+            btn_sz: btn_sz * s,
+            slot_sz: slot_sz * s,
+            slot_pitch: (slot_sz + (3.0 + t * 5.0)) * s,
+            bell_w: btn_sz * s,
+            clock_w: clock_w * s,
+            metrics_w: (116.0 + t * 46.0) * s,
+            media_max_w: (136.0 + t * 56.0) * s,
+            strip_w: (14.0 + t * 4.0) * s,
         }
     }
 }
@@ -81,7 +88,10 @@ pub(super) struct VertDockMetrics {
 }
 
 impl VertDockMetrics {
-    pub(super) fn from_width(cfg: &AppConfig, bar_w: f32) -> Self {
+    /// See [`HorizDockMetrics::from_height`]: logical layout, multiplied by `s`.
+    pub(super) fn from_width(cfg: &AppConfig, bar_w: f32, s: f32) -> Self {
+        let s = s.max(0.25);
+        let bar_w = bar_w / s;
         let detached = cfg.taskbar_position == TaskbarPosition::Detached;
         let t = ((bar_w - 36.0) / 64.0).clamp(0.0, 1.0);
         let pad_y = if !detached && cfg.taskbar_style == IslandShape::Cutout {
@@ -97,18 +107,18 @@ impl VertDockMetrics {
         let met_w = (bar_w - 6.0).clamp(30.0, 88.0);
         let met_h = if bar_w < 50.0 { 32.0 } else { 36.0 + t * 14.0 };
         Self {
-            pad_y,
-            grip_h: 14.0 + t * 6.0,
-            rot_h: btn_sz.min(44.0),
-            start_sz,
-            btn_sz,
-            slot_sz,
-            slot_pitch: slot_sz + (3.0 + t * 5.0),
-            clock_w,
-            clock_h,
-            met_w,
-            met_h,
-            strip_h: 14.0 + t * 4.0,
+            pad_y: pad_y * s,
+            grip_h: (14.0 + t * 6.0) * s,
+            rot_h: btn_sz.min(44.0) * s,
+            start_sz: start_sz * s,
+            btn_sz: btn_sz * s,
+            slot_sz: slot_sz * s,
+            slot_pitch: (slot_sz + (3.0 + t * 5.0)) * s,
+            clock_w: clock_w * s,
+            clock_h: clock_h * s,
+            met_w: met_w * s,
+            met_h: met_h * s,
+            strip_h: (14.0 + t * 4.0) * s,
         }
     }
 }
@@ -269,13 +279,13 @@ pub(super) fn work_area_overlaps_bar(
 pub(super) const MAX_VDESKTOP_PILLS: usize = 6;
 
 /// Width reserved for inline virtual desktop pills (`1`, `2`, `3`, ...) next to Start.
-pub(super) fn vdesktop_pills_width(m: &HorizDockMetrics, vdesktop_count: usize) -> f32 {
+pub(super) fn vdesktop_pills_width(m: &HorizDockMetrics, vdesktop_count: usize, s: f32) -> f32 {
     if vdesktop_count <= 1 {
         return 0.0;
     }
     let shown = vdesktop_count.min(MAX_VDESKTOP_PILLS) as f32;
-    let pill_h = (m.btn_sz * 0.78).clamp(20.0, 36.0);
-    let pill_w = (pill_h * 0.96).clamp(20.0, 34.0);
+    let pill_h = (m.btn_sz * 0.78).clamp(20.0 * s, 36.0 * s);
+    let pill_w = (pill_h * 0.96).clamp(20.0 * s, 34.0 * s);
     shown * pill_w + (shown - 1.0).max(0.0) * 3.0 + 6.0
 }
 
@@ -399,7 +409,7 @@ pub(super) fn compute_window_geometry(
                 media_has_session,
                 false,
                 bar_h,
-                vdesktop_count,
+                vdesktop_count, s,
             );
             let max_w = (primary.width() - if is_cutout { 0 } else { 16 }).max(480) as f32;
             let bar_w = desired_w.min(max_w);
@@ -426,7 +436,7 @@ pub(super) fn compute_window_geometry(
             let margin_h = (TOOLTIP_MARGIN_H * s).ceil();
             let bar_w = custom_w;
             let desired_h =
-                estimate_vertical_dock_height(cfg, apps.len(), media_has_session, false, bar_w);
+                estimate_vertical_dock_height(cfg, apps.len(), media_has_session, false, bar_w, s);
             let max_h = (primary.height() - if is_cutout { 0 } else { 16 }).max(320) as f32;
             let bar_h = desired_h.min(max_h);
             let win_w = (bar_w + margin_h).ceil() as u32;
@@ -445,7 +455,7 @@ pub(super) fn compute_window_geometry(
             let margin_h = margin_h_px as f32;
             let bar_w = custom_w;
             let desired_h =
-                estimate_vertical_dock_height(cfg, apps.len(), media_has_session, false, bar_w);
+                estimate_vertical_dock_height(cfg, apps.len(), media_has_session, false, bar_w, s);
             let max_h = (primary.height() - if is_cutout { 0 } else { 16 }).max(320) as f32;
             let bar_h = desired_h.min(max_h);
             let win_w = (bar_w + margin_h).ceil() as u32;
@@ -473,7 +483,7 @@ pub(super) fn compute_window_geometry(
                 let margin_h = margin_h_px as f32;
                 let bar_w = custom_w;
                 let desired_h =
-                    estimate_vertical_dock_height(cfg, apps.len(), media_has_session, true, bar_w);
+                    estimate_vertical_dock_height(cfg, apps.len(), media_has_session, true, bar_w, s);
                 let max_h = (mon.height() - 40).max(300) as f32;
                 let bar_h = desired_h.min(max_h);
                 let win_w = (bar_w + margin_h).ceil() as u32;
@@ -514,7 +524,7 @@ pub(super) fn compute_window_geometry(
                     media_has_session,
                     true,
                     bar_h,
-                    vdesktop_count,
+                    vdesktop_count, s,
                 );
                 let max_w = (mon.width() - 40).max(400) as f32;
                 let bar_w = desired_w.min(max_w);
@@ -554,15 +564,16 @@ pub(super) fn estimate_horizontal_dock_width(
     detached: bool,
     bar_h: f32,
     vdesktop_count: usize,
+    s: f32,
 ) -> f32 {
-    let m = HorizDockMetrics::from_height(cfg, bar_h);
+    let m = HorizDockMetrics::from_height(cfg, bar_h, s);
     let mut w = m.pad_x * 2.0;
     w += m.grip_w + 4.0;
     if detached {
         w += m.rot_w + 4.0;
     }
     w += m.btn_sz + 6.0; // start button + gap
-    w += vdesktop_pills_width(&m, vdesktop_count);
+    w += vdesktop_pills_width(&m, vdesktop_count, s);
     w += 9.0; // divider + gap
     let shown_apps = app_count.clamp(1, 14) as f32;
     w += shown_apps * m.slot_pitch;
@@ -588,8 +599,9 @@ pub(super) fn estimate_vertical_dock_height(
     media_has_session: bool,
     detached: bool,
     bar_w: f32,
+    s: f32,
 ) -> f32 {
-    let m = VertDockMetrics::from_width(cfg, bar_w);
+    let m = VertDockMetrics::from_width(cfg, bar_w, s);
     let mut h = m.pad_y * 2.0;
     h += m.grip_h + 4.0;
     if detached {

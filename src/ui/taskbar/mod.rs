@@ -77,7 +77,9 @@ pub(super) const VDESKTOP_POLL_INTERVAL_MS: u64 = 800;
 pub(super) const HWHEEL_STEP_THRESHOLD: i32 = 120;
 pub(super) const HWHEEL_COOLDOWN_MS: u64 = 180;
 const CALENDAR_FOCUS_GRACE_MS: u128 = 120;
-pub(super) const PREVIEW_DEBOUNCE_MS: u64 = 180;
+/// The pointer has to rest on the same app button this long before its
+/// preview opens (once one is open, moving to another button switches at once).
+pub(super) const PREVIEW_DEBOUNCE_MS: u64 = 200;
 pub(super) const SPLIT_GAP_W: f32 = 241.0; // gap between wings around the island; was 264 (~50% less free space)
 pub(super) const TOOLTIP_MARGIN_V: f32 = 152.0;
 pub(super) const TOOLTIP_MARGIN_H: f32 = 230.0;
@@ -230,7 +232,8 @@ struct TaskbarInner {
     visible: bool,
 
     mouse_inside: bool,
-    hover_entered_at: Option<Instant>,
+    /// App button under the pointer and since when (for the preview delay).
+    preview_hover: Option<(isize, Instant)>,
     preview_hwnd: Option<isize>,
     last_anim_at: Instant,
     hover_pos: Option<(f32, f32)>,
@@ -353,6 +356,14 @@ impl TaskbarWindow {
         let poller_handle = thread::Builder::new()
             .name("taskbar-app-poller".to_string())
             .spawn(move || {
+                // The background-apps list is one shared list: one poller
+                // builds it (each display's bar has a poller), and only every
+                // few passes unless a tray icon changed.
+                static BG_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                let my_id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+                let mut pass: u32 = 0;
+                let mut seen_serial = u64::MAX;
                 while !p_stop.load(Ordering::Relaxed) {
                     if p_gate.load(Ordering::Relaxed) {
                         let apps = enumerate_running_apps();
@@ -362,22 +373,27 @@ impl TaskbarWindow {
                                 p_dirty.store(true, Ordering::Release);
                             }
                         }
-                        // Tray / background apps for the "Background apps" flyout.
-                        let bg = enumerate_background_apps();
-                        if let Ok(mut s) = p_state.lock() {
-                            if background_apps_changed(&s.background_apps, &bg) {
-                                s.background_apps = bg;
-                                s.dirty_taskbar = true;
+                        let _ = BG_OWNER.compare_exchange(0, my_id, Ordering::AcqRel, Ordering::Relaxed);
+                        let serial = crate::win32::tray_host::serial();
+                        if BG_OWNER.load(Ordering::Acquire) == my_id
+                            && (pass % 4 == 0 || serial != seen_serial)
+                        {
+                            seen_serial = serial;
+                            // Tray / background apps for the "Background apps" flyout.
+                            let bg = enumerate_background_apps();
+                            if let Ok(mut s) = p_state.lock() {
+                                if background_apps_changed(&s.background_apps, &bg) {
+                                    s.background_apps = bg;
+                                    s.dirty_taskbar = true;
+                                }
                             }
                         }
+                        pass = pass.wrapping_add(1);
                     }
-                    for _ in 0..8 {
-                        if p_stop.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        thread::sleep(Duration::from_millis(50));
-                    }
+                    // One sleep; `Drop` unparks the thread to stop it at once.
+                    thread::park_timeout(Duration::from_millis(400));
                 }
+                let _ = BG_OWNER.compare_exchange(my_id, 0, Ordering::AcqRel, Ordering::Relaxed);
             })
             .ok();
 
@@ -405,7 +421,7 @@ impl TaskbarWindow {
             bar_h_px: initial_h as i32,
             visible: false,
             mouse_inside: false,
-            hover_entered_at: None,
+            preview_hover: None,
             preview_hwnd: None,
             last_anim_at: Instant::now(),
             hover_pos: None,
@@ -487,7 +503,7 @@ impl TaskbarWindow {
         if let Ok(inner) = self.inner.try_borrow() {
             return inner.drag.is_some()
                 || inner.pinned_drag.as_ref().is_some_and(|d| d.active)
-                || inner.preview_popup.as_ref().is_some_and(|p| p.is_visible());
+                || inner.preview_popup.as_ref().is_some_and(|p| p.is_fading());
         }
         false
     }
@@ -506,8 +522,13 @@ impl TaskbarWindow {
             let inner = self.inner.borrow();
             if let Ok(mut s) = inner.state.lock() {
                 if running_apps_changed(&s.running_apps, &apps) {
+                    // A new window title alone changes nothing that is drawn
+                    // (titles feed tooltips): keep it, without a redraw.
+                    let visible = running_apps_visibly_changed(&s.running_apps, &apps);
                     s.running_apps = apps;
-                    s.dirty_taskbar = true;
+                    if visible {
+                        s.dirty_taskbar = true;
+                    }
                 }
             };
         }
@@ -545,7 +566,25 @@ impl TaskbarWindow {
         // Only hide the Taskbar on the specific monitor displaying a true fullscreen
         // video/app/game (or maximized app when `taskbar_hide_over_maximized` is ON);
         // Taskbars on all other monitors ALWAYS remain visible!
+        // A detached dock is one object: when several displays have a bar, only
+        // the instance of the display it sits on draws it (they all used to,
+        // stacked on the same spot, each at its own display's scale).
+        let detached_elsewhere = cfg.taskbar_position == TaskbarPosition::Detached && !is_dragging && {
+            let owner = dpi::monitor_key(&dpi::monitor_from_point(
+                cfg.taskbar_detached_x,
+                cfg.taskbar_detached_y,
+            ));
+            let mut inner = self.inner.borrow_mut();
+            let mine = dpi::monitor_key(&inner.monitor());
+            let owner_has_bar = inner
+                .state
+                .lock()
+                .map(|s| s.taskbar_monitor_keys.contains(&owner))
+                .unwrap_or(false);
+            owner != mine && owner_has_bar
+        };
         let should_show = cfg.taskbar_enabled
+            && !detached_elsewhere
             && !(cfg.taskbar_hide_over_maximized
                 && mon_st.maximized
                 && !is_dragging
@@ -663,11 +702,16 @@ impl TaskbarWindow {
                 None
             };
 
+            match (inner.preview_hover, hovered_app_hwnd) {
+                (Some((h, _)), Some(n)) if h == n => {}
+                (_, Some(n)) => inner.preview_hover = Some((n, Instant::now())),
+                (_, None) => inner.preview_hover = None,
+            }
             let popup_open = inner.preview_popup.as_ref().is_some_and(|p| p.is_visible());
             let ready = hovered_app_hwnd.filter(|_| {
                 inner.mouse_inside
                     && (popup_open
-                        || inner.hover_entered_at.is_some_and(|t| {
+                        || inner.preview_hover.is_some_and(|(_, t)| {
                             t.elapsed().as_millis() >= PREVIEW_DEBOUNCE_MS as u128
                         }))
             });
@@ -981,6 +1025,7 @@ impl Drop for TaskbarWindow {
             (inner.hwnd, inner.poller_handle.take())
         };
         if let Some(h) = handle {
+            h.thread().unpark();
             let _ = h.join();
         }
         if !hwnd.0.is_null() {
@@ -1653,7 +1698,6 @@ impl TaskbarInner {
     fn handle_mouse_move(&mut self, x: f32, y: f32) {
         if !self.mouse_inside {
             self.mouse_inside = true;
-            self.hover_entered_at = Some(Instant::now());
             let mut tme = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
@@ -2344,7 +2388,7 @@ impl TaskbarInner {
 
     fn handle_mouse_leave(&mut self) {
         self.mouse_inside = false;
-        self.hover_entered_at = None;
+        self.preview_hover = None;
         self.preview_hwnd = None;
         self.hover_pos = None;
         // The background-apps flyout deliberately stays open: it is a click-driven
@@ -2716,18 +2760,37 @@ fn running_apps_changed(old: &[RunningApp], new: &[RunningApp]) -> bool {
     })
 }
 
+fn running_apps_visibly_changed(old: &[RunningApp], new: &[RunningApp]) -> bool {
+    if old.len() != new.len() {
+        return true;
+    }
+    old.iter().zip(new.iter()).any(|(a, b)| {
+        a.hwnd != b.hwnd
+            || a.is_active != b.is_active
+            || a.is_minimized != b.is_minimized
+            || a.monitor_key != b.monitor_key
+    })
+}
+
 fn background_apps_changed(old: &[BackgroundApp], new: &[BackgroundApp]) -> bool {
     if old.len() != new.len() {
         return true;
     }
     old.iter().zip(new.iter()).any(|(a, b)| {
-        a.pid != b.pid || a.name != b.name || a.hwnd != b.hwnd || a.exe_path != b.exe_path
+        a.pid != b.pid
+            || a.name != b.name
+            || a.hwnd != b.hwnd
+            || a.exe_path != b.exe_path
+            || a.icon_rgba != b.icon_rgba
     })
 }
 
 fn extract_exe_icon_rgba(exe_path: &str) -> Option<(u32, u32, Vec<u8>)> {
     if exe_path.trim().is_empty() {
         return None;
+    }
+    if let Some(icon) = crate::win32::icons::hires_for_path(exe_path) {
+        return Some(icon);
     }
     let wide = to_wide(exe_path);
     unsafe {
@@ -2790,6 +2853,20 @@ unsafe extern "system" fn taskbar_wndproc(
     let cell = &*ptr;
 
     match msg {
+        // Scaling or resolution changed: take the display's new size and DPI
+        // now (the Island already did; the bar waited for its next redraw).
+        windows::Win32::UI::WindowsAndMessaging::WM_DPICHANGED
+        | windows::Win32::UI::WindowsAndMessaging::WM_DISPLAYCHANGE => {
+            if let Ok(mut inner) = cell.try_borrow_mut() {
+                if let Some(mon) = inner.monitor_target.resolve_existing() {
+                    inner.cached_mon = mon;
+                }
+                inner.mon_cached_at = Instant::now();
+                inner.last_appbar_spec = None;
+                inner.local_dirty = true;
+            }
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             if let Ok(mut inner) = cell.try_borrow_mut() {
                 inner.handle_mouse_move(lparam_x(lparam), lparam_y(lparam));

@@ -721,6 +721,10 @@ fn create_display_windows(
             }
         }
     }
+    if let Ok(mut s) = state.lock() {
+        s.taskbar_monitor_keys = used_monitors;
+        s.island_tab_by_monitor.clear();
+    }
     Ok((islands, taskbars))
 }
 
@@ -816,6 +820,10 @@ fn run_app() -> windows::core::Result<()> {
         None
     };
 
+    // Sit in front of Explorer's tray to see the icons apps draw right now.
+    if !smoke_mode {
+        crate::win32::tray_host::start();
+    }
     let _tray_icon = TrayIcon::new(host_hwnd, WM_TRAY_ICON).ok();
     let _hotkey_guard = HotkeyGuard::register(host_hwnd);
     let mut win_taskbar_guard = WindowsTaskbarGuard::new();
@@ -1006,6 +1014,10 @@ fn run_app() -> windows::core::Result<()> {
                             false,
                         ),
                     };
+                    if quit_req {
+                        // Sleeping workers wake now instead of at their next check.
+                        services::signal_quit();
+                    }
 
                     // Rebuild the Island/Taskbar instances when the user changes
                     // which display(s) they should live on.
@@ -1220,6 +1232,7 @@ fn run_app() -> windows::core::Result<()> {
     if let Ok(mut s) = state.lock() {
         s.request_quit = true;
     }
+    services::signal_quit();
     services::quick_tools::apply_keep_awake(false);
 
     // Explicit deterministic drop order: UI windows (including AppBar space release),
@@ -1237,6 +1250,7 @@ fn run_app() -> windows::core::Result<()> {
     win_taskbar_guard.restore();
     drop(win_taskbar_guard);
     drop(_hotkey_guard);
+    crate::win32::tray_host::stop();
     drop(_tray_icon);
     drop(host);
     if let Some(ev) = quit_event {

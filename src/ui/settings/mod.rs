@@ -20,7 +20,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, FindWindowW, GetClientRect,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, GetClientRect,
     GetWindowLongPtrW, KillTimer, LoadCursorW, RegisterClassExW, SetCursor, SetForegroundWindow,
     SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA,
     IDC_ARROW, IDC_HAND, MINMAXINFO, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
@@ -624,6 +624,43 @@ impl SettingsWindow {
     }
 
     pub fn show(&mut self) {
+        // Opening it (not re-focusing it): come up on the display the user is
+        // on, not wherever the window was left or first created.
+        let (was_visible, own) = {
+            let inner = self.inner.borrow();
+            (inner.visible, inner.hwnd)
+        };
+        if !was_visible {
+            let (cx, cy) = dpi::cursor_pos();
+            let target = dpi::monitor_from_point(cx, cy);
+            let current = dpi::monitor_from_window(own);
+            if dpi::monitor_key(&target) != dpi::monitor_key(&current) {
+                let mut rc = RECT::default();
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(own, &mut rc);
+                }
+                // Windows resizes the frame for the new DPI (WM_DPICHANGED);
+                // centre the size it will have there.
+                let ratio = compute_res_scale(&target) / compute_res_scale(&current).max(0.1);
+                let w = (((rc.right - rc.left) as f32 * ratio).round() as i32)
+                    .min(target.work_width() - 40)
+                    .max(MIN_W);
+                let h = (((rc.bottom - rc.top) as f32 * ratio).round() as i32)
+                    .min(target.work_height() - 40)
+                    .max(MIN_H);
+                unsafe {
+                    let _ = SetWindowPos(
+                        own,
+                        HWND::default(),
+                        target.left + (target.width() - w) / 2,
+                        target.top + (target.height() - h) / 2,
+                        0,
+                        0,
+                        SWP_NOZORDER | SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE,
+                    );
+                }
+            }
+        }
         let hwnd = {
             let mut inner = self.inner.borrow_mut();
             inner.visible = true;
@@ -1852,7 +1889,7 @@ fn set_titlebar_dark(hwnd: HWND, dark: bool) {
 
 fn force_restore_windows_taskbar() {
     unsafe {
-        if let Ok(primary) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
+        if let Ok(primary) = crate::win32::tray_host::native_tray_window() {
             if !primary.0.is_null() {
                 let _ = ShowWindow(primary, SW_SHOWNA);
             }

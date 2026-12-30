@@ -213,14 +213,28 @@ fn run_server_loop(state: AppState) {
         if let Some((_, ref tcp)) = listener {
             match tcp.accept() {
                 Ok((stream, _peer)) => {
+                    // A handful of uploads at a time; more connections are
+                    // dropped instead of each getting a thread and a buffer.
+                    static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                    const MAX_ACTIVE: usize = 6;
+                    use std::sync::atomic::Ordering as O;
+                    if ACTIVE.fetch_add(1, O::SeqCst) >= MAX_ACTIVE {
+                        ACTIVE.fetch_sub(1, O::SeqCst);
+                        drop(stream);
+                        continue;
+                    }
                     let st = state.clone();
-                    let _ = thread::Builder::new()
+                    let spawned = thread::Builder::new()
                         .name("nm-s2p-req".into())
                         .spawn(move || {
                             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                                 handle_client(stream, st);
                             }));
+                            ACTIVE.fetch_sub(1, O::SeqCst);
                         });
+                    if spawned.is_err() {
+                        ACTIVE.fetch_sub(1, O::SeqCst);
+                    }
                 }
                 Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(120));
@@ -406,7 +420,8 @@ fn read_exact_body(
     already_read: &[u8],
     content_length: usize,
 ) -> Option<Vec<u8>> {
-    let mut body = Vec::with_capacity(content_length);
+    // Grow as data arrives: the declared length is the client's claim.
+    let mut body = Vec::with_capacity(content_length.min(1 << 20));
     let take = already_read.len().min(content_length);
     body.extend_from_slice(&already_read[..take]);
 
@@ -465,7 +480,9 @@ fn handle_multipart_upload(body: &[u8], boundary: &str, state: &AppState) -> usi
             break;
         };
         let mut part_end = part_data_start + next_rel;
-        if part_end >= 2 && &body[part_end - 2..part_end] == b"\r\n" {
+        // Only inside this part: two boundaries back to back leave nothing to
+        // strip, and stepping back would put the end before the start.
+        if next_rel >= 2 && &body[part_end - 2..part_end] == b"\r\n" {
             part_end -= 2;
         }
         cursor = part_data_start + next_rel;

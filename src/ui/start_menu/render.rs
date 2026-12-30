@@ -1313,7 +1313,7 @@ fn draw_search_results(
                 c.draw_rounded_bar(
                     rect.x + 4.0 * s,
                     rect.y + 8.0 * s,
-                    3.0 * s.max(2.0),
+                    (3.0 * s).max(2.0),
                     rect.h - 16.0 * s,
                     palette.accent,
                 );

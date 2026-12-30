@@ -40,10 +40,28 @@ pub(crate) fn should_quit(state: &AppState) -> bool {
     state.lock().map(|s| s.request_quit).unwrap_or(true)
 }
 
-/// Sleep for `total` duration while waking up every <= 150ms to check `request_quit`.
-/// Returns `true` if shutdown was requested during the sleep.
+fn quit_signal() -> &'static (std::sync::Mutex<bool>, std::sync::Condvar) {
+    static Q: std::sync::OnceLock<(std::sync::Mutex<bool>, std::sync::Condvar)> = std::sync::OnceLock::new();
+    Q.get_or_init(|| (std::sync::Mutex::new(false), std::sync::Condvar::new()))
+}
+
+/// Wake every sleeping worker: the app is quitting. Called by the main loop
+/// as soon as it sees `request_quit`.
+pub(crate) fn signal_quit() {
+    let (lock, cv) = quit_signal();
+    if let Ok(mut q) = lock.lock() {
+        *q = true;
+    }
+    cv.notify_all();
+}
+
+/// Sleep for `total`, ending early when the app quits. Returns `true` if
+/// shutdown was requested. The thread sleeps on the quit signal instead of
+/// waking every 150 ms to look (a dozen services did that, ~50 wake-ups a
+/// second); a 1 s check of `request_quit` stays as a safety net.
 pub(crate) fn sleep_interruptible(state: &AppState, total: Duration) -> bool {
     let deadline = Instant::now() + total;
+    let (lock, cv) = quit_signal();
     loop {
         if should_quit(state) {
             return true;
@@ -52,8 +70,18 @@ pub(crate) fn sleep_interruptible(state: &AppState, total: Duration) -> bool {
         if now >= deadline {
             return false;
         }
-        let remaining = deadline - now;
-        std::thread::sleep(remaining.min(Duration::from_millis(150)));
+        let slice = (deadline - now).min(Duration::from_millis(1000));
+        let Ok(guard) = lock.lock() else {
+            std::thread::sleep(slice.min(Duration::from_millis(150)));
+            continue;
+        };
+        if *guard {
+            return true;
+        }
+        match cv.wait_timeout(guard, slice) {
+            Ok((g, _)) if *g => return true,
+            _ => {}
+        }
     }
 }
 

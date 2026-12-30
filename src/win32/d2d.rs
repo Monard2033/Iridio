@@ -1946,7 +1946,25 @@ impl<'a> Canvas<'a> {
             return;
         }
 
-        let key = hash_rgba_bitmap_key(rgba, expected, img_w, img_h);
+        let (src_w, src_h) = (img_w, img_h);
+        let mut key = hash_rgba_bitmap_key(rgba, expected, img_w, img_h);
+        // Icon-sized pictures are resampled once to the exact pixels they
+        // cover and drawn 1:1 on whole pixels: the GPU's linear stretch blurs
+        // an enlarged icon and makes a reduced one shimmer.
+        let (tw, th) = (dst_w.round().max(1.0) as u32, dst_h.round().max(1.0) as u32);
+        let exact = self.bitmap_cache.is_some()
+            && (tw != img_w || th != img_h)
+            && img_w <= 512
+            && img_h <= 512
+            && tw <= 256
+            && th <= 256;
+        let (img_w, img_h, dst_x, dst_y, dst_w, dst_h) = if exact {
+            key = fnv1a_bytes(key, &tw.to_le_bytes());
+            key = fnv1a_bytes(key, &th.to_le_bytes());
+            (tw, th, dst_x.round(), dst_y.round(), tw as f32, th as f32)
+        } else {
+            (img_w, img_h, dst_x, dst_y, dst_w, dst_h)
+        };
         let cached = self
             .bitmap_cache
             .and_then(|c| c.borrow().get(&key).cloned());
@@ -1955,6 +1973,13 @@ impl<'a> Canvas<'a> {
             let bitmap = if let Some(bmp) = cached {
                 bmp
             } else {
+                let resized;
+                let (rgba, expected) = if exact {
+                    resized = crate::win32::icons::resample(&rgba[..expected], src_w, src_h, tw, th);
+                    (&resized[..], resized.len())
+                } else {
+                    (rgba, expected)
+                };
                 // Convert straight RGBA -> premultiplied BGRA
                 let mut pbgra = vec![0u8; expected];
                 for (src, dst) in rgba[..expected]
@@ -1991,7 +2016,7 @@ impl<'a> Canvas<'a> {
 
                 if let Some(cache) = self.bitmap_cache {
                     let mut map = cache.borrow_mut();
-                    if map.len() >= 64 {
+                    if map.len() >= 160 {
                         map.clear();
                     }
                     map.insert(key, bmp.clone());
@@ -2379,8 +2404,10 @@ fn hash_rgba_bitmap_key(rgba: &[u8], expected: usize, img_w: u32, img_h: u32) ->
     h = fnv1a_bytes(h, &img_w.to_le_bytes());
     h = fnv1a_bytes(h, &img_h.to_le_bytes());
     let data = &rgba[..expected];
-    // Sample up to 64 evenly distributed 4-byte pixels across the entire bitmap so cloned icon Vecs hit the GPU cache.
-    let step = (data.len() / 256).max(1) * 4;
+    // Up to ~1024 evenly spread pixels, so cloned icon Vecs hit the GPU cache.
+    // Small icons (a 16 px tray icon) are hashed whole: two states of a live
+    // icon can differ in a single column (a battery level).
+    let step = (data.len() / 4 / 1024).max(1) * 4;
     let mut i = 0usize;
     while i + 4 <= data.len() {
         h = fnv1a_bytes(h, &data[i..i + 4]);

@@ -2,9 +2,11 @@ pub mod d2d;
 pub mod dpi;
 pub mod gpu_scene;
 pub mod hotkeys;
+pub mod icons;
 pub mod jumplist;
 pub mod taskbar_ctrl;
 pub mod tray;
+pub mod tray_host;
 
 use std::ffi::c_void;
 use std::mem::size_of;

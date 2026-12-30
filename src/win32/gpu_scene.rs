@@ -60,6 +60,11 @@ pub struct Params {
     pub _pad: [f32; 3],
 }
 
+/// Every motion in the scenes is a closed loop of this many seconds, so the
+/// wallpaper thread can wrap its clock: the picture never drifts away and
+/// `float` time keeps its precision however long the PC stays on.
+pub const LOOP_SECONDS: f64 = 7200.0;
+
 const SHADER: &str = r#"
 cbuffer P : register(b0) {
     float time; float width; float height; float scene;
@@ -83,6 +88,14 @@ float noise(float2 p) {
     return lerp(lerp(hash(i), hash(i + float2(1, 0)), u.x),
                 lerp(hash(i + float2(0, 1)), hash(i + float2(1, 1)), u.x), u.y);
 }
+// Angular step of one turn per loop (2*pi / 7200 s). Motion is built from
+// whole numbers of turns, so every scene repeats exactly when time wraps.
+static const float LOOP_W = 0.00087266463;
+// A point going round a circle `n` times per loop (negative: the other way).
+float2 orb(float t, float n, float ph) {
+    float a = t * LOOP_W * n + ph;
+    return float2(cos(a), sin(a));
+}
 float fbm(float2 p, int oct) {
     float v = 0.0, a = 0.5;
     const float2x2 m = float2x2(1.6, 1.2, -1.2, 1.6);
@@ -92,10 +105,10 @@ float fbm(float2 p, int oct) {
 
 // Liquid silk: broad diagonal folds with a glossy highlight along each crest.
 float silk_h(float2 p, float t) {
-    float w = 1.6 * fbm(p * 0.32 + float2(t * 0.018, -t * 0.012), 4)
-            + 0.7 * fbm(p * 0.65 + float2(-t * 0.011, t * 0.016) + 3.7, 3);
+    float w = 1.6 * fbm(p * 0.32 + 3.5 * orb(t, 7.0, 0.0), 4)
+            + 0.7 * fbm(p * 0.65 + 4.4 * orb(t, -5.0, 1.9) + 3.7, 3);
     float d = dot(p, float2(0.78, 0.62));
-    float s = sin(d * 4.6 + w * 5.0 + t * 0.06);
+    float s = sin(d * 4.6 + w * 5.0 + t * LOOP_W * 69.0);
     return s * 0.5 + 0.5;
 }
 float3 silk(float2 p, float t) {
@@ -117,9 +130,10 @@ float3 silk(float2 p, float t) {
 
 // Smoke: turbulent, domain-warped noise with bright rims between currents.
 float3 smoke(float2 p, float t) {
-    float2 q = float2(fbm(p + float2(0.0, t * 0.04), 4), fbm(p + float2(5.2, 1.3) - t * 0.03, 4));
-    float2 r = float2(fbm(p + 3.5 * q + float2(1.7, 9.2) + t * 0.025, 4),
-                      fbm(p + 3.5 * q + float2(8.3, 2.8) - t * 0.02, 4));
+    float2 q = float2(fbm(p + 5.1 * orb(t, 9.0, 0.0), 4),
+                      fbm(p + float2(5.2, 1.3) + 6.9 * orb(t, -7.0, 2.3), 4));
+    float2 r = float2(fbm(p + 3.5 * q + float2(1.7, 9.2) + 3.6 * orb(t, 11.0, 4.1), 4),
+                      fbm(p + 3.5 * q + float2(8.3, 2.8) + 2.5 * orb(t, -13.0, 0.7), 4));
     float f = fbm(p + 3.0 * r, 4);
     float3 col = lerp(c_dark.rgb, c_base.rgb, smoothstep(0.25, 0.75, f));
     col = lerp(col, c_a.rgb, smoothstep(0.55, 0.95, length(q) * f));
@@ -132,7 +146,8 @@ float3 smoke(float2 p, float t) {
 
 // Acrylic pour: marbled bands of the palette with thin pale lacing.
 float3 pour(float2 p, float t) {
-    float2 q = float2(fbm(p * 0.8 + t * 0.02, 4), fbm(p * 0.8 + float2(3.1, 7.4) - t * 0.018, 4));
+    float2 q = float2(fbm(p * 0.8 + 4.0 * orb(t, 8.0, 0.0), 4),
+                      fbm(p * 0.8 + float2(3.1, 7.4) + 4.9 * orb(t, -6.0, 2.6), 4));
     float f = fbm(p * 0.6 + 2.8 * q, 4) * 3.2 + p.y * 0.18;
     float band = frac(f);
     int k = (int)abs(floor(f)) % 4;
@@ -148,13 +163,22 @@ float3 pour(float2 p, float t) {
 // Nebula: warped glowing gas in two hues, bright filaments, a hot core and dark dust lanes.
 // Stars are drawn on top at full resolution by the wallpaper window.
 float3 nebula(float2 p, float t) {
-    p += float2(t * 0.006, -t * 0.004);
+    // The cloud turns slowly about the middle of the screen while its gas keeps
+    // churning. It used to slide sideways for ever, and after a while the
+    // whole nebula had left the screen.
+    float2 ctr = float2(width / height, 1.0) * 0.75;
+    float2 d = p - ctr;
+    float2 rot = orb(t, 3.0, 0.0);
+    p = ctr + float2(d.x * rot.x - d.y * rot.y, d.x * rot.y + d.y * rot.x) + 0.10 * orb(t, 5.0, 1.3);
     float2 q = float2(fbm(p * 0.9, 4), fbm(p * 0.9 + float2(5.2, 1.3), 4));
-    float2 r = float2(fbm(p * 0.9 + 3.0 * q + float2(1.7, 9.2) + t * 0.010, 4),
-                      fbm(p * 0.9 + 3.0 * q + float2(8.3, 2.8) - t * 0.008, 4));
+    float2 r = float2(fbm(p * 0.9 + 3.0 * q + float2(1.7, 9.2) + 1.6 * orb(t, 10.0, 0.0), 4),
+                      fbm(p * 0.9 + 3.0 * q + float2(8.3, 2.8) + 1.6 * orb(t, -8.0, 2.1), 4));
     float dens = fbm(p * 1.4 + 2.6 * r, 6);
-    // Where the cloud is: about half the sky stays dark for the stars.
-    float mask = smoothstep(0.36, 0.60, fbm(p * 0.30 + float2(3.1, -1.7) + q * 0.35, 4));
+    // Where the cloud is: about half the sky stays dark for the stars. The
+    // gas is held a little towards the middle so there is always a nebula in view.
+    float hold = 1.0 - smoothstep(0.30, 1.30, length(d) / 0.75);
+    float mask = smoothstep(0.36, 0.60,
+        fbm(p * 0.30 + float2(3.1, -1.7) + q * 0.35, 4) + 0.14 * hold - 0.04);
     float warm = smoothstep(0.40, 0.56, fbm(p * 0.42 + r * 0.7 + 11.0, 3));
     float haze = smoothstep(0.28, 0.62, dens) * mask;
     float glow = pow(smoothstep(0.44, 0.76, dens), 1.5) * mask;
@@ -653,6 +677,18 @@ impl GpuRenderer {
     }
 }
 
+impl GpuRenderer {
+    /// Finish destroying released swap chains now. A flip-model chain is
+    /// destroyed lazily, and a new one cannot be made for the same window
+    /// until that has happened.
+    pub fn flush(&self) {
+        unsafe {
+            self.ctx.ClearState();
+            self.ctx.Flush();
+        }
+    }
+}
+
 impl Drop for GpuRenderer {
     fn drop(&mut self) {
         unsafe {
@@ -735,6 +771,64 @@ mod tests {
         println!("crossfade means: {vals:?}");
         let (lo, hi) = vals.iter().fold((f32::MAX, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
         assert!(lo > hi * 0.9, "brightness dips from {hi} to {lo}");
+    }
+
+    /// The nebula must stay in view for the whole loop, and the loop must close.
+    #[test]
+    #[ignore]
+    fn nebula_stays_on_screen_all_loop() {
+        let mut r = GpuRenderer::new().expect("hardware D3D11 device and shaders");
+        let frame = |r: &mut GpuRenderer, time: f32| -> (usize, Vec<u8>) {
+            let p = Params {
+                time,
+                width: 96.0,
+                height: 54.0,
+                scene: GpuScene::Nebula as u32 as f32,
+                colors: [[0.01, 0.01, 0.03, 1.0], [0.1, 0.2, 0.4, 1.0], [0.1, 0.7, 0.8, 1.0], [0.9, 0.5, 0.2, 1.0], [1.0, 1.0, 1.0, 1.0]],
+                light: 0.0,
+                _pad: [0.0; 3],
+            };
+            let mut lit = 0usize;
+            let mut px = Vec::new();
+            assert!(r.render(96, 54, &p, |rows, pitch| {
+                for y in 0..54usize {
+                    let row = &rows[y * pitch as usize..y * pitch as usize + 96 * 4];
+                    lit += row.chunks(4).filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 90).count();
+                    px.extend_from_slice(row);
+                }
+            }));
+            (lit, px)
+        };
+        let mut least = usize::MAX;
+        for i in 0..48 {
+            let t = i as f32 * (LOOP_SECONDS as f32 / 48.0);
+            let (lit, px) = frame(&mut r, t);
+            least = least.min(lit);
+            if let Ok(dir) = std::env::var("IRIDIO_DUMP_DIR") {
+                if i % 8 == 0 {
+                    let mut bmp = Vec::new();
+                    let (w, h) = (96u32, 54u32);
+                    bmp.extend_from_slice(b"BM");
+                    bmp.extend_from_slice(&(54 + w * h * 4).to_le_bytes());
+                    bmp.extend_from_slice(&[0; 4]);
+                    bmp.extend_from_slice(&54u32.to_le_bytes());
+                    bmp.extend_from_slice(&40u32.to_le_bytes());
+                    bmp.extend_from_slice(&(w as i32).to_le_bytes());
+                    bmp.extend_from_slice(&(-(h as i32)).to_le_bytes());
+                    bmp.extend_from_slice(&1u16.to_le_bytes());
+                    bmp.extend_from_slice(&32u16.to_le_bytes());
+                    bmp.extend_from_slice(&[0; 24]);
+                    bmp.extend_from_slice(&px);
+                    let _ = std::fs::write(format!("{dir}/nebula_{i:02}.bmp"), bmp);
+                }
+            }
+            println!("t={t:>6.0}s lit {lit}/5184");
+        }
+        assert!(least > 5184 / 8, "the nebula nearly left the screen: {least}/5184 lit");
+        let (_, a) = frame(&mut r, 0.0);
+        let (_, b) = frame(&mut r, LOOP_SECONDS as f32);
+        let diff: u32 = a.iter().zip(&b).map(|(x, y)| (*x as i32 - *y as i32).unsigned_abs()).sum();
+        assert!(diff < a.len() as u32, "the loop does not close: {diff}");
     }
 
     #[test]

@@ -1089,6 +1089,10 @@ pub struct SharedState {
     pub island_expand_requests: Vec<(i64, bool, Option<IslandTab>)>,
     /// Expanded state per display key; used to know whether any island is open.
     pub island_expanded_by_monitor: Vec<(i64, bool)>,
+    /// Tab each display's Island is showing (every Island keeps its own).
+    pub island_tab_by_monitor: Vec<(i64, IslandTab)>,
+    /// Displays that have a Taskbar instance (set when the windows are created).
+    pub taskbar_monitor_keys: Vec<i64>,
     /// Hovered state per display key; prevents multi-monitor instances from overwriting each other.
     pub island_hovered_by_monitor: Vec<(i64, bool)>,
 
@@ -1181,6 +1185,8 @@ impl SharedState {
             island_widths: Vec::new(),
             island_expand_requests: Vec::new(),
             island_expanded_by_monitor: Vec::new(),
+            island_tab_by_monitor: Vec::new(),
+            taskbar_monitor_keys: Vec::new(),
             island_hovered_by_monitor: Vec::new(),
             dirty_island: true,
             dirty_taskbar: true,
@@ -1269,13 +1275,34 @@ impl SharedState {
     /// Taskbar buttons that open an Island tab behave as open/close toggles:
     /// a second click while that tab is showing collapses the Island.
     pub fn toggle_island_tab(&mut self, monitor_key: i64, tab: IslandTab) {
-        if self.island_expanded_for(monitor_key) && self.active_tab == tab {
+        // Compare with the tab THIS display's Island shows: the other display's
+        // Island may be on another tab.
+        let showing = self
+            .island_tab_by_monitor
+            .iter()
+            .find(|(k, _)| *k == monitor_key)
+            .map(|(_, t)| *t)
+            .unwrap_or(self.active_tab);
+        if self.island_expanded_for(monitor_key) && showing == tab {
             self.island_expand_requests.push((monitor_key, false, None));
         } else {
             self.active_tab = tab;
             self.request_island_expand(monitor_key, Some(tab));
         }
         self.dirty_island = true;
+    }
+
+    /// Record which tab a display's Island is on.
+    pub fn set_island_tab_for(&mut self, monitor_key: i64, tab: IslandTab) {
+        match self.island_tab_by_monitor.iter_mut().find(|(k, _)| *k == monitor_key) {
+            Some(entry) => entry.1 = tab,
+            None => self.island_tab_by_monitor.push((monitor_key, tab)),
+        }
+    }
+
+    /// The display showing a fullscreen app, if any.
+    pub fn fullscreen_monitor_key(&self) -> Option<i64> {
+        self.monitor_states.iter().find(|m| m.fullscreen).map(|m| m.monitor_key)
     }
 
     pub fn request_island_expand(&mut self, monitor_key: i64, tab: Option<IslandTab>) {

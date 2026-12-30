@@ -30,7 +30,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, DestroyIcon, EnumWindows, FindWindowExW,
-    FindWindowW, GetClassLongPtrW, GetClassNameW, GetForegroundWindow, GetIconInfo, GetWindow,
+    GetClassLongPtrW, GetClassNameW, GetForegroundWindow, GetIconInfo, GetWindow,
     GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW,
     SendMessageTimeoutW, SendNotifyMessageW, SetForegroundWindow, SetWindowPos, ShowWindow,
@@ -177,7 +177,7 @@ fn set_work_area(rc: &mut RECT, broadcast: bool) {
 fn hide_windows_taskbar_and_reclaim_work_area() -> (Option<RECT>, Option<RECT>) {
     unsafe {
         let mut tray_rect = RECT::default();
-        let has_tray_rect = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null())
+        let has_tray_rect = crate::win32::tray_host::native_tray_window()
             .ok()
             .filter(|h| !h.0.is_null())
             .is_some_and(|h| GetWindowRect(h, &mut tray_rect).is_ok());
@@ -449,7 +449,7 @@ pub fn clamp_maximized_around_bar(pos: TaskbarPosition, mon: &MonitorRect, bar: 
 /// native taskbar is visible, restore its full strip and AppBar registration.
 pub fn repair_native_taskbar_layout() {
     unsafe {
-        let Ok(primary) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) else {
+        let Ok(primary) = crate::win32::tray_host::native_tray_window() else {
             return;
         };
         if primary.0.is_null() || !IsWindowVisible(primary).as_bool() {
@@ -558,6 +558,7 @@ pub fn repair_native_taskbar_layout() {
 }
 
 fn restore_windows_taskbar_and_state(original: Option<RECT>, _reclaimed: Option<RECT>) {
+    release_all_clips();
     apply_windows_taskbar_visibility(true);
     // Rebuild the per-monitor work-area reservations we reclaimed while the
     // native taskbar was hidden/replaced.
@@ -575,7 +576,7 @@ fn restore_windows_taskbar_and_state(original: Option<RECT>, _reclaimed: Option<
             bottom: mon.bottom,
         };
         unsafe {
-            if let Ok(primary) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
+            if let Ok(primary) = crate::win32::tray_host::native_tray_window() {
                 let mut tray = RECT::default();
                 if !primary.0.is_null() && GetWindowRect(primary, &mut tray).is_ok() {
                     let th = (tray.bottom - tray.top).max(0);
@@ -635,7 +636,7 @@ fn set_tray_window_state(hwnd: HWND, visible: bool) {
 
 fn apply_windows_taskbar_visibility(visible: bool) {
     unsafe {
-        if let Ok(primary) = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) {
+        if let Ok(primary) = crate::win32::tray_host::native_tray_window() {
             if !primary.0.is_null() {
                 set_tray_window_state(primary, visible);
             }
@@ -732,6 +733,24 @@ fn release_clips() {
         let _ = SetWindowRgn(hwnd, None, true);
         false
     });
+}
+
+/// Iridio is leaving (quit, update, crash): every window it clipped gets its
+/// full shape back, or it would stay cut to Iridio's work area until that app
+/// restarts.
+fn release_all_clips() {
+    let keys: Vec<isize> = match clipped_windows().lock() {
+        Ok(mut map) => map.drain().map(|(k, _)| k).collect(),
+        Err(poisoned) => poisoned.into_inner().drain().map(|(k, _)| k).collect(),
+    };
+    for key in keys {
+        unsafe {
+            let hwnd = HWND(key as *mut c_void);
+            if IsWindow(hwnd).as_bool() {
+                let _ = SetWindowRgn(hwnd, None, true);
+            }
+        }
+    }
 }
 
 fn clamp_history() -> &'static Mutex<ClampHist> {
@@ -1391,6 +1410,15 @@ pub fn enumerate_background_apps() -> Vec<BackgroundApp> {
     }
 
     let mut apps: Vec<BackgroundApp> = ctx.best.into_values().collect();
+    // Prefer the icon the app shows in the notification area right now.
+    // A tray icon is only 16-20 px, so it is used when it shows something
+    // the app icon does not (a battery level, an unread badge); otherwise the
+    // sharp app icon stays.
+    for app in &mut apps {
+        if let Some(live) = crate::win32::tray_host::icon_for_pid(app.pid) {
+            app.icon_rgba = crate::win32::icons::sharpest(live.icon_rgba, app.icon_rgba.take());
+        }
+    }
 
     // Always include Iridio itself (it owns a tray icon while the app runs).
     if let Ok(exe) = std::env::current_exe() {
@@ -1693,11 +1721,31 @@ fn get_cached_window_icon(hwnd: HWND, exe_path: &str) -> Option<(u32, u32, Vec<u
     extracted
 }
 
+/// The window's own icon, upgraded to the app's sharp high-resolution icon
+/// when both show the same picture (a window with its own icon keeps it).
 fn extract_window_icon_rgba(hwnd: HWND, exe_path: &str) -> Option<(u32, u32, Vec<u8>)> {
+    let small = extract_window_icon_small(hwnd, exe_path);
+    let lower = exe_path.to_ascii_lowercase();
+    let master = if lower.is_empty() || lower.ends_with("applicationframehost.exe") {
+        None
+    } else {
+        crate::win32::icons::hires_for_path(exe_path)
+    };
+    crate::win32::icons::sharpest(small, master)
+}
+
+fn extract_window_icon_small(hwnd: HWND, exe_path: &str) -> Option<(u32, u32, Vec<u8>)> {
     unsafe {
+        // File Explorer windows carry the icon of the folder they show (a clock
+        // for Recent, a custom folder icon, ...). The taskbar groups them under
+        // the File Explorer icon, so take that one from explorer.exe.
+        let is_explorer = exe_path.to_ascii_lowercase().ends_with("\\explorer.exe");
         // 1. Try WM_GETICON with short timeout so hung apps never stall the UI thread.
         let mut icon_raw: usize = 0;
         for &kind in &[ICON_BIG, ICON_SMALL2, ICON_SMALL] {
+            if is_explorer {
+                break;
+            }
             let mut result: usize = 0;
             let sent = SendMessageTimeoutW(
                 hwnd,
@@ -1715,7 +1763,7 @@ fn extract_window_icon_rgba(hwnd: HWND, exe_path: &str) -> Option<(u32, u32, Vec
         }
 
         // 2. Fallback to window class icon
-        if icon_raw == 0 {
+        if icon_raw == 0 && !is_explorer {
             let cls = GetClassLongPtrW(hwnd, GCLP_HICON);
             if cls != 0 {
                 icon_raw = cls;
@@ -2432,8 +2480,12 @@ pub fn extract_path_icon_rgba(path: &str) -> Option<(u32, u32, Vec<u8>)> {
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.len() > 6 && trimmed[..6].eq_ignore_ascii_case("shell:") {
+    // `get`: byte 6 may fall inside a letter with a diacritic (D:\\Fișiere\\…).
+    if trimmed.len() > 6 && trimmed.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("shell:")) {
         return extract_shell_item_icon_rgba(trimmed);
+    }
+    if let Some(icon) = crate::win32::icons::hires_for_path(trimmed) {
+        return Some(icon);
     }
     let wide = to_wide(trimmed);
     unsafe {
@@ -2466,6 +2518,10 @@ fn extract_shell_item_icon_rgba(parsing_name: &str) -> Option<(u32, u32, Vec<u8>
             || pidl.is_null()
         {
             return None;
+        }
+        if let Some(icon) = crate::win32::icons::hires_for_pidl(pidl as *const c_void) {
+            windows::Win32::System::Com::CoTaskMemFree(Some(pidl as *const c_void));
+            return Some(icon);
         }
         let mut info = SHFILEINFOW::default();
         let ok = SHGetFileInfoW(
