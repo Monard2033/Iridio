@@ -759,6 +759,9 @@ fn run_app() -> windows::core::Result<()> {
 
     let mut timer_res_guard = TimerResolutionGuard::new(1);
 
+    // Before any Direct3D / Direct2D device exists: stay on the integrated GPU.
+    win32::gpu_pref::prefer_power_saving_gpu();
+
     win32::dpi::init_dpi_awareness();
 
     if !smoke_mode {
@@ -1042,10 +1045,15 @@ fn run_app() -> windows::core::Result<()> {
                             // Drop any stale per-display commands from the old layout.
                             s.island_expand_requests.clear();
                         }
-                        let (new_islands, new_taskbars) =
-                            create_display_windows(&state, &engine, monitor_mode)?;
-                        islands = new_islands;
-                        taskbars = new_taskbars;
+                        match create_display_windows(&state, &engine, monitor_mode) {
+                            Ok((new_islands, new_taskbars)) => {
+                                islands = new_islands;
+                                taskbars = new_taskbars;
+                            }
+                            // Never leave the app over this: the display check
+                            // below builds the windows again in a moment.
+                            Err(_) => applied_display_keys.clear(),
+                        }
                     }
 
                     if color_picker_req {
@@ -1063,7 +1071,6 @@ fn run_app() -> windows::core::Result<()> {
                             .map(win32::dpi::monitor_key)
                             .collect();
                         if keys != applied_display_keys && !keys.is_empty() {
-                            applied_display_keys = keys;
                             for window in taskbars.drain(..) {
                                 drop(window);
                             }
@@ -1073,10 +1080,19 @@ fn run_app() -> windows::core::Result<()> {
                             if let Ok(mut s) = state.lock() {
                                 s.island_expand_requests.clear();
                             }
-                            let (new_islands, new_taskbars) =
-                                create_display_windows(&state, &engine, monitor_mode)?;
-                            islands = new_islands;
-                            taskbars = new_taskbars;
+                            // A display that just went away (a monitor unplugged,
+                            // a GPU switched off on battery) can make this fail
+                            // for a moment. That used to end the whole app; now
+                            // only the windows are gone and the next check, two
+                            // seconds later, builds them for the displays left.
+                            match create_display_windows(&state, &engine, monitor_mode) {
+                                Ok((new_islands, new_taskbars)) => {
+                                    islands = new_islands;
+                                    taskbars = new_taskbars;
+                                    applied_display_keys = keys;
+                                }
+                                Err(_) => applied_display_keys.clear(),
+                            }
                         }
                     }
 

@@ -1746,7 +1746,13 @@ pub(super) fn draw_apps_panel(
                 exe_path: app.exe_path.clone(),
                 name: app.name.clone(),
             },
-            tooltip: Some(app.name.clone()),
+            // Hovered: the app's own status line from its tray icon (what the
+            // Windows notification area shows on hover), else its name.
+            tooltip: Some(
+                hov.then(|| crate::win32::tray_host::tip_for_pid(app.pid))
+                    .flatten()
+                    .unwrap_or_else(|| app.name.clone()),
+            ),
         });
     }
 
@@ -2111,6 +2117,50 @@ pub(super) fn draw_tooltip_near(
 }
 
 
+
+/// Info bubble for a cell of the Background Apps panel: right under the cell
+/// (above it when there is no room), as many lines as the text needs.
+pub(super) fn draw_info_tip(
+    c: &Canvas<'_>,
+    p: &SurfacePalette,
+    font: &str,
+    cell: RectF,
+    win_w: f32,
+    win_h: f32,
+    text: &str,
+) {
+    let s = taskbar_res_scale();
+    let fs = 13.0 * s;
+    let pad_x = 10.0 * s;
+    let pad_y = 6.0 * s;
+    // Wide enough for a whole status line of a tray icon on one row.
+    let max_text_w = (470.0 * s).min(win_w - 2.0 * pad_x - 8.0).max(60.0 * s);
+    let (tw, th) = c.measure_text_wrapped(text, font, fs, false, max_text_w);
+    // One more pixel than measured: a width rounded down would wrap the last word.
+    let text_w = (tw.ceil() + 1.0).clamp(36.0 * s, max_text_w);
+    let w = text_w + 2.0 * pad_x;
+    let h = (th.ceil() + 2.0 * pad_y).max(26.0 * s);
+    let x = (cell.x + cell.w * 0.5 - w * 0.5).clamp(4.0, (win_w - w - 4.0).max(4.0));
+    let below = cell.y + cell.h + 6.0 * s;
+    let y = if below + h <= win_h - 2.0 {
+        below
+    } else {
+        (cell.y - h - 6.0 * s).max(2.0)
+    };
+    c.fill_rounded_rect(x, y, w, h, 8.0 * s, 8.0 * s, p.bg.with_alpha(0.97));
+    c.stroke_rounded_rect(x, y, w, h, 8.0 * s, 8.0 * s, 1.0, p.border);
+    c.draw_text_wrapped(
+        text,
+        x + pad_x,
+        y + (h - th.ceil()) * 0.5,
+        text_w,
+        th.ceil() + 2.0,
+        font,
+        fs,
+        false,
+        p.text_primary,
+    );
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_floating_badge(

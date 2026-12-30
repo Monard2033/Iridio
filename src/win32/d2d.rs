@@ -8,10 +8,12 @@ use std::ptr;
 use windows::core::{HRESULT, HSTRING, Interface};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{
-    COLORREF, D2DERR_RECREATE_TARGET, HWND, POINT, RECT, RPC_E_CHANGED_MODE, SIZE, S_FALSE, S_OK,
+    COLORREF, D2DERR_RECREATE_TARGET, E_FAIL, HWND, POINT, RECT, RPC_E_CHANGED_MODE, SIZE,
+    S_FALSE, S_OK,
 };
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+    D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F,
+    D2D1_FIGURE_BEGIN_FILLED,
     D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
     D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
 };
@@ -39,11 +41,17 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BIND_RENDER_TARGET,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
+};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::IDXGISurface;
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
-    HBITMAP, HDC, HGDIOBJ,
+    SetDIBitsToDevice, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
@@ -559,9 +567,177 @@ impl Drop for LayeredSurface {
 }
 
 /// Hardware-accelerated `ID2D1HwndRenderTarget` surface for standard Win32 windows (e.g. Settings).
+/// How a window surface reaches the screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Present {
+    /// Hardware Direct2D target on the window itself.
+    Direct,
+    /// Drawn on the CPU (small windows that are redrawn only now and then).
+    Software,
+    /// Drawn by the power-saving GPU into a texture, then copied to the window
+    /// with GDI: full-screen animation that must not be presented with
+    /// acceleration (see `gpu_pref`).
+    Copied,
+}
+
+/// What windows that can sit on any display use right now.
+fn auto_present() -> Present {
+    if super::gpu_pref::any_display_on_other_gpu() {
+        Present::Software
+    } else {
+        Present::Direct
+    }
+}
+
+thread_local! {
+    /// The Direct3D device behind every `Present::Copied` surface of this thread.
+    static COPY_DEVICE: RefCell<Option<(ID3D11Device, ID3D11DeviceContext)>> =
+        const { RefCell::new(None) };
+}
+
+fn copy_device() -> Option<(ID3D11Device, ID3D11DeviceContext)> {
+    COPY_DEVICE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        // A removed device (driver reset, GPU switched off) is replaced.
+        if slot.as_ref().is_some_and(|(d, _)| unsafe { d.GetDeviceRemovedReason() }.is_err()) {
+            *slot = None;
+        }
+        if slot.is_none() {
+            *slot = super::gpu_pref::create_device();
+        }
+        slot.clone()
+    })
+}
+
+/// The texture a `Present::Copied` surface draws into, and its CPU-readable copy.
+struct CopiedTarget {
+    ctx: ID3D11DeviceContext,
+    tex: ID3D11Texture2D,
+    staging: ID3D11Texture2D,
+}
+
+impl CopiedTarget {
+    /// Copy the finished frame to the window through GDI.
+    unsafe fn show(&self, hwnd: HWND, width: u32, height: u32) -> windows::core::Result<()> {
+        self.ctx.CopyResource(&self.staging, &self.tex);
+        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+        // A lost device surfaces here: report it the way Direct2D does, so the
+        // caller's usual recovery rebuilds the target.
+        self.ctx
+            .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut map))
+            .map_err(|_| windows::core::Error::from(D2DERR_RECREATE_TARGET))?;
+        let hdc = GetDC(hwnd);
+        if !hdc.is_invalid() {
+            let mut bmi = BITMAPINFO::default();
+            bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            // Rows can be padded: the bitmap is as wide as a row really is,
+            // and only `width` columns of it are shown.
+            bmi.bmiHeader.biWidth = (map.RowPitch / 4) as i32;
+            bmi.bmiHeader.biHeight = -(height as i32);
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB.0;
+            SetDIBitsToDevice(
+                hdc,
+                0,
+                0,
+                width,
+                height,
+                0,
+                0,
+                0,
+                height,
+                map.pData,
+                &bmi,
+                DIB_RGB_COLORS,
+            );
+            ReleaseDC(hwnd, hdc);
+        }
+        self.ctx.Unmap(&self.staging, 0);
+        Ok(())
+    }
+}
+
+type MadeTarget = (ID2D1RenderTarget, Option<ID2D1HwndRenderTarget>, Option<CopiedTarget>, Present);
+
+/// Make the render target for `want`; a `Copied` target that cannot be made
+/// (no hardware GPU) becomes a `Software` one.
+fn make_target(
+    factory: &ID2D1Factory,
+    hwnd: HWND,
+    width: u32,
+    height: u32,
+    want: Present,
+) -> windows::core::Result<MadeTarget> {
+    if want == Present::Copied {
+        if let Ok((rt, copied)) = unsafe { create_copied_rt(factory, width, height) } {
+            return Ok((rt, None, Some(copied), Present::Copied));
+        }
+    }
+    let software = want != Present::Direct;
+    let hwnd_rt = create_hwnd_rt(factory, hwnd, width, height, software)?;
+    let rt: ID2D1RenderTarget = hwnd_rt.cast()?;
+    let made = if software { Present::Software } else { Present::Direct };
+    Ok((rt, Some(hwnd_rt), None, made))
+}
+
+unsafe fn create_copied_rt(
+    factory: &ID2D1Factory,
+    width: u32,
+    height: u32,
+) -> windows::core::Result<(ID2D1RenderTarget, CopiedTarget)> {
+    let fail = || windows::core::Error::from(E_FAIL);
+    let (device, ctx) = copy_device().ok_or_else(fail)?;
+    let mut desc = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+        ..Default::default()
+    };
+    let mut tex = None;
+    device.CreateTexture2D(&desc, None, Some(&mut tex))?;
+    let tex = tex.ok_or_else(fail)?;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+    let mut staging = None;
+    device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+    let staging = staging.ok_or_else(fail)?;
+    let surface: IDXGISurface = tex.cast()?;
+    let props = D2D1_RENDER_TARGET_PROPERTIES {
+        r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_IGNORE,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        ..Default::default()
+    };
+    let rt = factory.CreateDxgiSurfaceRenderTarget(&surface, &props)?;
+    rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+    Ok((rt, CopiedTarget { ctx, tex, staging }))
+}
+
 pub struct HwndD2dSurface {
     hwnd: HWND,
-    target: ID2D1HwndRenderTarget,
+    target: ID2D1RenderTarget,
+    /// Set for `Direct` and `Software`: the same target, for resizing.
+    hwnd_target: Option<ID2D1HwndRenderTarget>,
+    /// Set for `Copied`.
+    copied: Option<CopiedTarget>,
+    factory: ID2D1Factory,
+    /// What the caller asked for, and what was made (see `make_target`).
+    want: Present,
+    mode: Present,
+    /// `want` follows the display setup instead of being fixed by the caller.
+    auto_mode: bool,
     solid_brush: Option<ID2D1SolidColorBrush>,
     bitmap_cache: RefCell<HashMap<u64, ID2D1Bitmap>>,
     radial_cache: RefCell<HashMap<u64, ID2D1RadialGradientBrush>>,
@@ -570,19 +746,42 @@ pub struct HwndD2dSurface {
 }
 
 impl HwndD2dSurface {
+    /// A surface for a menu, popup or settings window: accelerated, or drawn
+    /// on the CPU while a display is wired to a laptop's discrete GPU. It
+    /// follows the display setup as it changes.
     pub fn new(
         engine: &D2dEngine,
         hwnd: HWND,
         width: u32,
         height: u32,
     ) -> windows::core::Result<Self> {
+        let mut s = Self::new_with(engine, hwnd, width, height, auto_present())?;
+        s.auto_mode = true;
+        Ok(s)
+    }
+
+    /// A surface with a fixed way of reaching the screen.
+    pub fn new_with(
+        engine: &D2dEngine,
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        want: Present,
+    ) -> windows::core::Result<Self> {
         let width = width.max(1);
         let height = height.max(1);
-        let target = create_hwnd_rt(&engine.factory, hwnd, width, height)?;
+        let (target, hwnd_target, copied, mode) =
+            make_target(&engine.factory, hwnd, width, height, want)?;
         let solid_brush = unsafe { create_solid_brush(&target, Rgba::WHITE).ok() };
         Ok(Self {
             hwnd,
             target,
+            hwnd_target,
+            copied,
+            factory: engine.factory.clone(),
+            want,
+            mode,
+            auto_mode: false,
             solid_brush,
             bitmap_cache: RefCell::new(HashMap::new()),
             radial_cache: RefCell::new(HashMap::new()),
@@ -605,20 +804,44 @@ impl HwndD2dSurface {
         if self.width == width && self.height == height {
             return Ok(());
         }
-        unsafe {
-            self.target.Resize(&D2D_SIZE_U { width, height })?;
+        match &self.hwnd_target {
+            Some(t) => unsafe { t.Resize(&D2D_SIZE_U { width, height })? },
+            None => {
+                // A texture cannot be resized: make a new one of the new size.
+                self.width = width;
+                self.height = height;
+                return self.rebuild();
+            }
         }
         self.width = width;
         self.height = height;
         Ok(())
     }
 
-    pub fn recreate(&mut self, engine: &D2dEngine) -> windows::core::Result<()> {
+    /// The way this surface reaches the screen right now.
+    pub fn present(&self) -> Present {
+        self.mode
+    }
+
+    fn rebuild(&mut self) -> windows::core::Result<()> {
         self.bitmap_cache.borrow_mut().clear();
         self.radial_cache.borrow_mut().clear();
-        self.target = create_hwnd_rt(&engine.factory, self.hwnd, self.width, self.height)?;
+        self.solid_brush = None;
+        let (target, hwnd_target, copied, mode) =
+            make_target(&self.factory, self.hwnd, self.width, self.height, self.want)?;
+        self.target = target;
+        self.hwnd_target = hwnd_target;
+        self.copied = copied;
+        self.mode = mode;
         self.solid_brush = unsafe { create_solid_brush(&self.target, Rgba::WHITE).ok() };
         Ok(())
+    }
+
+    pub fn recreate(&mut self, _engine: &D2dEngine) -> windows::core::Result<()> {
+        if self.auto_mode {
+            self.want = auto_present();
+        }
+        self.rebuild()
     }
 
     pub fn begin_draw(&self) {
@@ -628,7 +851,13 @@ impl HwndD2dSurface {
     }
 
     pub fn end_draw(&self) -> windows::core::Result<()> {
-        unsafe { self.target.EndDraw(None, None) }
+        unsafe {
+            self.target.EndDraw(None, None)?;
+            if let Some(c) = &self.copied {
+                c.show(self.hwnd, self.width, self.height)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn canvas<'a>(&'a self, engine: &'a D2dEngine) -> Canvas<'a> {
@@ -651,6 +880,11 @@ impl HwndD2dSurface {
     where
         F: FnMut(&Canvas<'_>),
     {
+        // A display plugged into the discrete GPU (or unplugged) since the
+        // target was made: switch between software and accelerated drawing.
+        if self.auto_mode && self.want != auto_present() {
+            self.recreate(engine)?;
+        }
         self.begin_draw();
         {
             let canvas = self.canvas(engine);
@@ -790,9 +1024,14 @@ fn create_hwnd_rt(
     hwnd: HWND,
     width: u32,
     height: u32,
+    software: bool,
 ) -> windows::core::Result<ID2D1HwndRenderTarget> {
     let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
-        r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        r#type: if software {
+            D2D1_RENDER_TARGET_TYPE_SOFTWARE
+        } else {
+            D2D1_RENDER_TARGET_TYPE_DEFAULT
+        },
         dpiX: 96.0,
         dpiY: 96.0,
         ..Default::default()

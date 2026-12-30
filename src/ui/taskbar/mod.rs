@@ -65,7 +65,8 @@ use geometry::{
 };
 use render::{
     calendar_popup_size, draw_apps_panel, draw_calendar_popup,
-    draw_floating_badge, draw_horizontal_dock, draw_pinned_drag_indicator, draw_tooltip_near,
+    draw_floating_badge, draw_horizontal_dock, draw_info_tip, draw_pinned_drag_indicator,
+    draw_tooltip_near,
     draw_top_bar, draw_vertical_dock,
 };
 
@@ -1626,6 +1627,17 @@ impl TaskbarInner {
                     hover_pos,
                     &mut regions,
                 );
+                // The hovered app's info bubble, on top of the panel. The
+                // panel's cells exist only now, so the tooltip pass above
+                // (made for the bar) never sees them.
+                if let Some((hx, hy)) = hover_pos {
+                    let hit = regions.iter().rev().find(|r| {
+                        matches!(r.target, HitTarget::BackgroundApp { .. }) && r.rect.contains(hx, hy)
+                    });
+                    if let Some((cell, Some(tip))) = hit.map(|r| (r.rect, r.tooltip.as_ref())) {
+                        draw_info_tip(c, &palette, font, cell, win_w as f32, win_h as f32, tip);
+                    }
+                }
             }
         });
 

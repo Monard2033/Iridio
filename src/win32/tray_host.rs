@@ -145,6 +145,20 @@ pub fn icon_for_pid(pid: u32) -> Option<LiveTrayIcon> {
         .cloned()
 }
 
+/// What process `pid` shows when its notification-area icon is hovered (its
+/// status line, such as a battery level), if it has set one.
+pub fn tip_for_pid(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let s = store().lock().ok()?;
+    s.values()
+        .filter(|i| i.pid == pid)
+        .map(|i| i.tip.trim())
+        .find(|t| !t.is_empty())
+        .map(str::to_string)
+}
+
 /// Window property that marks a host window (readable from any process).
 const HOST_PROP: PCWSTR = w!("IridioTrayHost");
 

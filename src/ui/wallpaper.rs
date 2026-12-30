@@ -40,8 +40,9 @@ use crate::config::LiveScene;
 use crate::services::should_quit;
 use crate::state::AppState;
 use crate::theme::{Rgba, SurfacePalette};
-use crate::win32::d2d::{Canvas, D2dEngine, HwndD2dSurface, ScaledLayer};
+use crate::win32::d2d::{Canvas, D2dEngine, HwndD2dSurface, Present, ScaledLayer};
 use crate::win32::dpi::{self, MonitorRect};
+use crate::win32::gpu_pref;
 use crate::win32::gpu_scene::{GpuRenderer, GpuScene, GpuSurface, Params};
 
 /// The soft scene layer is drawn at 1/LAYER_DIV of the monitor size.
@@ -51,6 +52,8 @@ const GPU_LAYER_DIV: u32 = 4;
 /// Shader key frames per second; displayed frames blend between them.
 const KEY_FPS: f32 = 12.0;
 const CHECK_EVERY: Duration = Duration::from_millis(750);
+/// Frame rate cap while the frames are copied to the window (see `gpu_pref`).
+const COPIED_MAX_FPS: u32 = 20;
 
 pub fn spawn(state: AppState) {
     let _ = std::thread::Builder::new()
@@ -91,6 +94,9 @@ struct Screen {
     key_older: usize,
     /// The D2D target must be rebuilt after a swap chain used the window.
     d2d_stale: bool,
+    /// No swap chain on this window: its frames are drawn into a texture and
+    /// copied over (a display is wired to a laptop's discrete GPU, see `gpu_pref`).
+    software: bool,
     covered: bool,
     drawn: bool,
 }
@@ -143,6 +149,8 @@ fn run(state: AppState) {
     let mut screens: Vec<Screen> = Vec::new();
     let mut host: Option<Host> = None;
     let mut monitors: Vec<(i32, i32, i32, i32)> = Vec::new();
+    // Whether the windows may be presented with acceleration (see `gpu_pref`).
+    let mut copied = false;
     let mut cfg: Option<Settings> = None;
     let mut colors = Colors::from_accent((0x3B, 0x82, 0xF6), false);
     let stars = make_stars(520);
@@ -221,13 +229,17 @@ fn run(state: AppState) {
             let mons = dpi::all_monitors();
             let key: Vec<(i32, i32, i32, i32)> =
                 mons.iter().map(|m| (m.left, m.top, m.right, m.bottom)).collect();
+            // How the windows are presented depends on the GPU the displays are
+            // wired to, and that changes when a display or a GPU comes or goes.
+            let want_copied = gpu_pref::any_display_on_other_gpu();
             let host_ok = host.is_some_and(|h| unsafe { IsWindow(h.parent) }.as_bool());
-            if !host_ok || key != monitors || screens.is_empty() {
+            if !host_ok || key != monitors || want_copied != copied || screens.is_empty() {
                 teardown(&mut screens, host);
                 host = find_wallpaper_host();
                 monitors = key;
+                copied = want_copied;
                 if let Some(h) = host {
-                    screens = create_screens(engine, h, &mons);
+                    screens = create_screens(engine, h, &mons, copied);
                 }
             }
 
@@ -253,7 +265,9 @@ fn run(state: AppState) {
             continue;
         };
         let animate = force_animate || (!paused_all && screens.iter().any(|s| !s.covered));
-        let frame = Duration::from_secs_f64(1.0 / f64::from(c.fps));
+        // A copied frame costs a full-screen copy on the CPU: 20 a second at most.
+        let fps = if copied { c.fps.min(COPIED_MAX_FPS) } else { c.fps };
+        let frame = Duration::from_secs_f64(1.0 / f64::from(fps));
         let since = now.saturating_duration_since(last_frame);
         let need_first = screens.iter().any(|s| !s.drawn);
         if (animate && since >= frame) || need_first {
@@ -444,7 +458,7 @@ fn find_wallpaper_host() -> Option<Host> {
     }
 }
 
-fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect]) -> Vec<Screen> {
+fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect], copied: bool) -> Vec<Screen> {
     let mut host_rc = RECT::default();
     unsafe {
         let _ = GetWindowRect(host.parent, &mut host_rc);
@@ -482,7 +496,8 @@ fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect]) -> Vec<S
                 let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             }
         }
-        match HwndD2dSurface::new(engine, hwnd, w as u32, h as u32) {
+        let want = if copied { Present::Copied } else { Present::Direct };
+        match HwndD2dSurface::new_with(engine, hwnd, w as u32, h as u32, want) {
             Ok(surface) => out.push(Screen {
                 mon: *m,
                 hwnd,
@@ -497,6 +512,7 @@ fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect]) -> Vec<S
                 gpu_fails: 0,
                 key_older: 0,
                 d2d_stale: false,
+                software: copied,
                 covered: false,
                 drawn: false,
             }),
@@ -1049,7 +1065,7 @@ fn render_gpu(
 ) -> Option<bool> {
     let (w, h) = (s.surface.width(), s.surface.height());
     if s.gsurf.is_none() {
-        if s.gsurf_failed {
+        if s.software || s.gsurf_failed {
             return None;
         }
         s.gsurf = r.create_surface(s.hwnd, w, h, (w / GPU_LAYER_DIV).max(1), (h / GPU_LAYER_DIV).max(1));
