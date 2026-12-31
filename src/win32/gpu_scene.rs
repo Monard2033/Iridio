@@ -20,6 +20,9 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_VIEWPORT,
 };
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{
+    GetDC, ReleaseDC, SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+};
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11SamplerState, ID3D11ShaderResourceView, D3D11_BIND_SHADER_RESOURCE, D3D11_COMPARISON_NEVER,
     D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_SAMPLER_DESC, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE_ADDRESS_CLAMP,
@@ -252,11 +255,19 @@ struct KeyTex {
     srv: ID3D11ShaderResourceView,
 }
 
-/// One monitor's wallpaper drawn straight by Direct3D: a flip-model swap chain
-/// plus two low-resolution key frames that never leave the GPU.
+/// Where a finished frame goes.
+enum Output {
+    /// A flip-model swap chain on the window.
+    Swap { swap: IDXGISwapChain1, back: Option<ID3D11RenderTargetView> },
+    /// No swap chain (the window is on a display of another GPU, see
+    /// `gpu_pref`): the frame is drawn into `tex` and copied to the window.
+    Copied { hwnd: HWND, tex: ID3D11Texture2D, rtv: ID3D11RenderTargetView, staging: ID3D11Texture2D },
+}
+
+/// One monitor's wallpaper drawn straight by Direct3D: an output plus two
+/// low-resolution key frames that never leave the GPU.
 pub struct GpuSurface {
-    swap: IDXGISwapChain1,
-    back: Option<ID3D11RenderTargetView>,
+    out: Output,
     w: u32,
     h: u32,
     key_w: u32,
@@ -530,7 +541,54 @@ impl GpuRenderer {
             let _ = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
             let k0 = self.key_tex(key_w, key_h)?;
             let k1 = self.key_tex(key_w, key_h)?;
-            Some(GpuSurface { swap, back: None, w, h, key_w, key_h, keys: [k0, k1], stars: None })
+            Some(GpuSurface {
+                out: Output::Swap { swap, back: None },
+                w,
+                h,
+                key_w,
+                key_h,
+                keys: [k0, k1],
+                stars: None,
+            })
+        }
+    }
+
+    /// Like `create_surface`, without a swap chain: frames are drawn into a
+    /// texture and copied to `hwnd` through GDI.
+    pub fn create_copied_surface(&self, hwnd: HWND, w: u32, h: u32, key_w: u32, key_h: u32) -> Option<GpuSurface> {
+        unsafe {
+            let mut desc = D3D11_TEXTURE2D_DESC {
+                Width: w,
+                Height: h,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+                ..Default::default()
+            };
+            let mut tex = None;
+            self.device.CreateTexture2D(&desc, None, Some(&mut tex)).ok()?;
+            let tex = tex?;
+            let mut rtv = None;
+            self.device.CreateRenderTargetView(&tex, None, Some(&mut rtv)).ok()?;
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            let mut staging = None;
+            self.device.CreateTexture2D(&desc, None, Some(&mut staging)).ok()?;
+            let k0 = self.key_tex(key_w, key_h)?;
+            let k1 = self.key_tex(key_w, key_h)?;
+            Some(GpuSurface {
+                out: Output::Copied { hwnd, tex, rtv: rtv?, staging: staging? },
+                w,
+                h,
+                key_w,
+                key_h,
+                keys: [k0, k1],
+                stars: None,
+            })
         }
     }
 
@@ -640,21 +698,51 @@ impl GpuRenderer {
     /// Blend key `older` into the other one by `blend`, add the stars, present.
     /// `false` when the device is gone.
     pub fn present(&self, surf: &mut GpuSurface, older: usize, blend: f32, time: f32) -> bool {
+        let (a, b) = (surf.keys[older].srv.clone(), surf.keys[1 - older].srv.clone());
+        let (w, h) = (surf.w, surf.h);
+        let stars = surf.stars.clone();
+        let _ = &surf.keys[0].tex;
         unsafe {
-            if surf.back.is_none() {
-                let Ok(buf) = surf.swap.GetBuffer::<ID3D11Texture2D>(0) else { return false };
-                let mut rtv = None;
-                if self.device.CreateRenderTargetView(&buf, None, Some(&mut rtv)).is_err() {
-                    return false;
+            match &mut surf.out {
+                Output::Swap { swap, back } => {
+                    if back.is_none() {
+                        let Ok(buf) = swap.GetBuffer::<ID3D11Texture2D>(0) else { return false };
+                        let mut rtv = None;
+                        if self.device.CreateRenderTargetView(&buf, None, Some(&mut rtv)).is_err() {
+                            return false;
+                        }
+                        *back = rtv;
+                    }
+                    let Some(target) = back.clone() else { return false };
+                    self.composite(&target, w, h, &a, &b, stars, blend, time);
+                    let hr = swap.Present(1, DXGI_PRESENT(0));
+                    !(hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
                 }
-                surf.back = rtv;
+                Output::Copied { hwnd, tex, rtv, staging } => {
+                    self.composite(rtv, w, h, &a, &b, stars, blend, time);
+                    self.ctx.CopyResource(&*staging, &*tex);
+                    let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+                    if self.ctx.Map(&*staging, 0, D3D11_MAP_READ, 0, Some(&mut map)).is_err() {
+                        return false;
+                    }
+                    let hdc = GetDC(*hwnd);
+                    if !hdc.is_invalid() {
+                        let mut bmi = BITMAPINFO::default();
+                        bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+                        // Rows can be padded: the bitmap is as wide as a row
+                        // really is, and only `w` columns of it are shown.
+                        bmi.bmiHeader.biWidth = (map.RowPitch / 4) as i32;
+                        bmi.bmiHeader.biHeight = -(h as i32);
+                        bmi.bmiHeader.biPlanes = 1;
+                        bmi.bmiHeader.biBitCount = 32;
+                        bmi.bmiHeader.biCompression = BI_RGB.0;
+                        SetDIBitsToDevice(hdc, 0, 0, w, h, 0, 0, 0, h, map.pData, &bmi, DIB_RGB_COLORS);
+                        ReleaseDC(*hwnd, hdc);
+                    }
+                    self.ctx.Unmap(&*staging, 0);
+                    true
+                }
             }
-            let Some(back) = surf.back.clone() else { return false };
-            let (a, b) = (surf.keys[older].srv.clone(), surf.keys[1 - older].srv.clone());
-            self.composite(&back, surf.w, surf.h, &a, &b, surf.stars.clone(), blend, time);
-            let hr = surf.swap.Present(1, DXGI_PRESENT(0));
-            let _ = &surf.keys[0].tex;
-            !(hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
         }
     }
 }

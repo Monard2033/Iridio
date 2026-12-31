@@ -76,7 +76,12 @@ struct Settings {
 struct Screen {
     mon: MonitorRect,
     hwnd: HWND,
-    surface: HwndD2dSurface,
+    /// Pixel size of the window.
+    w: u32,
+    h: u32,
+    /// The Direct2D target, made on first use: a shader scene drawn by
+    /// Direct3D alone never needs one (and its graphics device).
+    surface: Option<HwndD2dSurface>,
     layer: Option<ScaledLayer>,
     /// Shader scenes: the key frame before `layer`, and the low-res blend of the two.
     prev: Option<ScaledLayer>,
@@ -165,6 +170,12 @@ fn run(state: AppState) {
     let mut device_lost = false;
     // Diagnostics: keep animating even when windows cover the desktop (to measure the cost).
     let force_animate = std::env::var_os("IRIDIO_WALLPAPER_ALWAYS").is_some();
+    // Diagnostics: behave as if the wallpaper were switched off after this many
+    // seconds (to measure what switching it off gives back).
+    let off_after = std::env::var("IRIDIO_WALLPAPER_OFF_AFTER")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|s| Instant::now() + Duration::from_secs(s));
 
     loop {
         pump_messages();
@@ -175,26 +186,29 @@ fn run(state: AppState) {
         if now >= next_check {
             next_check = now + CHECK_EVERY;
             let new_cfg = read_settings(&state);
-            let enabled = new_cfg.map(|c| c.enabled).unwrap_or(false);
+            let enabled = new_cfg.map(|c| c.enabled).unwrap_or(false)
+                && off_after.map_or(true, |t| now < t);
             if !enabled {
                 if !screens.is_empty() {
                     teardown(&mut screens, host);
                 }
-                // Switched off: give the graphics devices back as well.
+                // Switched off: give the graphics devices back as well. The
+                // driver frees its memory only when the last device is gone.
                 gpu = None;
                 gpu_failed = false;
                 engine_slot = None;
-                cfg = new_cfg;
+                crate::win32::d2d::release_copy_device();
+                cfg = new_cfg.map(|c| Settings { enabled: false, ..c });
                 wait(500);
                 continue;
             }
             if engine_slot.is_none() {
                 engine_slot = D2dEngine::new().ok();
             }
-            let Some(engine) = engine_slot.as_ref() else {
+            if engine_slot.is_none() {
                 wait(2000);
                 continue;
-            };
+            }
             let c = new_cfg.unwrap_or(Settings {
                 enabled: true,
                 scene: LiveScene::Aurora,
@@ -222,6 +236,17 @@ fn run(state: AppState) {
                 if let Some(g) = gpu.as_ref() {
                     g.flush();
                 }
+                // Keep only the graphics device the new scene draws with: each
+                // one costs well over 100 MB in the driver.
+                if c.scene.is_gpu() {
+                    for s in &mut screens {
+                        s.surface = None;
+                    }
+                    crate::win32::d2d::release_copy_device();
+                } else {
+                    gpu = None;
+                    gpu_failed = false;
+                }
             }
             cfg = Some(c);
 
@@ -239,7 +264,7 @@ fn run(state: AppState) {
                 monitors = key;
                 copied = want_copied;
                 if let Some(h) = host {
-                    screens = create_screens(engine, h, &mons, copied);
+                    screens = create_screens(h, &mons, copied);
                 }
             }
 
@@ -458,7 +483,7 @@ fn find_wallpaper_host() -> Option<Host> {
     }
 }
 
-fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect], copied: bool) -> Vec<Screen> {
+fn create_screens(host: Host, mons: &[MonitorRect], copied: bool) -> Vec<Screen> {
     let mut host_rc = RECT::default();
     unsafe {
         let _ = GetWindowRect(host.parent, &mut host_rc);
@@ -496,12 +521,12 @@ fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect], copied: 
                 let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             }
         }
-        let want = if copied { Present::Copied } else { Present::Direct };
-        match HwndD2dSurface::new_with(engine, hwnd, w as u32, h as u32, want) {
-            Ok(surface) => out.push(Screen {
+        out.push(Screen {
                 mon: *m,
                 hwnd,
-                surface,
+                w: w as u32,
+                h: h as u32,
+                surface: None,
                 layer: None,
                 prev: None,
                 mix: None,
@@ -515,11 +540,7 @@ fn create_screens(engine: &D2dEngine, host: Host, mons: &[MonitorRect], copied: 
                 software: copied,
                 covered: false,
                 drawn: false,
-            }),
-            Err(_) => unsafe {
-                let _ = DestroyWindow(hwnd);
-            },
-        }
+            });
     }
     fix_z_order(host, &out);
     out
@@ -913,17 +934,25 @@ fn render(
             return ok;
         }
     }
+    if s.surface.is_none() {
+        let want = if s.software { Present::Copied } else { Present::Direct };
+        s.surface = HwndD2dSurface::new_with(engine, s.hwnd, s.w, s.h, want).ok();
+        s.d2d_stale = false;
+    }
+    // Out of the screen while drawing, so the layers can be borrowed beside it.
+    let Some(mut surface) = s.surface.take() else {
+        return false;
+    };
     if s.d2d_stale {
         s.d2d_stale = false;
-        let _ = s.surface.recreate(engine);
+        let _ = surface.recreate(engine);
     }
     let mut gpu_ok = true;
     let mut sky_on_gpu = false;
-    let (w, h) = (s.surface.width() as f32, s.surface.height() as f32);
+    let (w, h) = (surface.width() as f32, surface.height() as f32);
     let div = if scene.is_gpu() && gpu.is_some() { GPU_LAYER_DIV } else { LAYER_DIV };
     if s.layer.is_none() {
-        s.layer = s
-            .surface
+        s.layer = surface
             .create_layer((w as u32 / div).max(1), (h as u32 / div).max(1))
             .ok();
     }
@@ -949,10 +978,10 @@ fn render(
                 _pad: [0.0; 3],
             };
             if s.prev.is_none() {
-                s.prev = s.surface.create_layer(layer.width(), layer.height()).ok();
+                s.prev = surface.create_layer(layer.width(), layer.height()).ok();
             }
             if s.mix.is_none() {
-                s.mix = s.surface.create_layer(layer.width(), layer.height()).ok();
+                s.mix = surface.create_layer(layer.width(), layer.height()).ok();
             }
             if let (Some(prev), Some(mix)) = (&s.prev, &s.mix) {
                 // The scenes drift slowly, so the shader runs only KEY_FPS times a
@@ -1002,9 +1031,9 @@ fn render(
             });
         }
     }
-    s.surface.begin_draw();
+    surface.begin_draw();
     {
-        let c = s.surface.canvas(engine);
+        let c = surface.canvas(engine);
         let base = if sky_on_gpu { s.mix.as_ref() } else { s.layer.as_ref() };
         match base {
             Some(layer) => layer.blit(&c, 0.0, 0.0, w, h),
@@ -1014,7 +1043,7 @@ fn render(
             if sky_on_gpu {
                 // Faint stars: drawn once into a full-resolution layer.
                 if s.stars_layer.is_none() {
-                    s.stars_layer = s.surface.create_layer(w as u32, h as u32).ok();
+                    s.stars_layer = surface.create_layer(w as u32, h as u32).ok();
                     if let Some(sl) = &s.stars_layer {
                         let _ = sl.draw(engine, |sc| {
                             sc.clear(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 });
@@ -1031,14 +1060,15 @@ fn render(
             }
         }
     }
-    match s.surface.end_draw() {
+    match surface.end_draw() {
         Ok(()) => s.drawn = true,
         Err(e) if e.code() == D2DERR_RECREATE_TARGET => {
             s.reset_layers();
-            let _ = s.surface.recreate(engine);
+            let _ = surface.recreate(engine);
         }
         Err(_) => {}
     }
+    s.surface = Some(surface);
     gpu_ok
 }
 
@@ -1063,12 +1093,18 @@ fn render_gpu(
     stars: &[Star],
     r: &mut GpuRenderer,
 ) -> Option<bool> {
-    let (w, h) = (s.surface.width(), s.surface.height());
+    let (w, h) = (s.w, s.h);
     if s.gsurf.is_none() {
-        if s.software || s.gsurf_failed {
+        if s.gsurf_failed {
             return None;
         }
-        s.gsurf = r.create_surface(s.hwnd, w, h, (w / GPU_LAYER_DIV).max(1), (h / GPU_LAYER_DIV).max(1));
+        let (kw, kh) = ((w / GPU_LAYER_DIV).max(1), (h / GPU_LAYER_DIV).max(1));
+        s.gsurf = if s.software {
+            // No swap chain on this window: same passes, copied to the window.
+            r.create_copied_surface(s.hwnd, w, h, kw, kh)
+        } else {
+            r.create_surface(s.hwnd, w, h, kw, kh)
+        };
         if s.gsurf.is_none() {
             s.gsurf_failed = true;
             return None;

@@ -595,6 +595,20 @@ thread_local! {
         const { RefCell::new(None) };
 }
 
+/// Give back this thread's `Present::Copied` device, once every surface made
+/// on it is gone. The graphics driver keeps hundreds of MB alive for as long
+/// as a device exists.
+pub fn release_copy_device() {
+    COPY_DEVICE.with(|slot| {
+        if let Some((_, ctx)) = slot.borrow_mut().take() {
+            unsafe {
+                ctx.ClearState();
+                ctx.Flush();
+            }
+        }
+    });
+}
+
 fn copy_device() -> Option<(ID3D11Device, ID3D11DeviceContext)> {
     COPY_DEVICE.with(|slot| {
         let mut slot = slot.borrow_mut();
