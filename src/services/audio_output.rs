@@ -44,6 +44,8 @@ pub struct OutputDevice {
     pub id: String,
     pub name: String,
     pub is_default: bool,
+    /// Connected right now (false: paired / known but unplugged).
+    pub active: bool,
 }
 
 fn enumerator() -> Option<IMMDeviceEnumerator> {
@@ -90,8 +92,42 @@ pub fn list_outputs() -> Vec<OutputDevice> {
                 is_default: default_id.as_deref() == Some(id.as_str()),
                 id,
                 name,
+                active: true,
             });
         }
+        out
+    }
+}
+
+/// Sound outputs including unplugged ones (connected first).
+pub fn list_outputs_all() -> Vec<OutputDevice> {
+    let Some(en) = enumerator() else {
+        return Vec::new();
+    };
+    unsafe {
+        let default_id = en
+            .GetDefaultAudioEndpoint(eRender, eConsole)
+            .ok()
+            .and_then(|d| device_id(&d));
+        let mask = windows::Win32::Media::Audio::DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0);
+        let Ok(coll) = en.EnumAudioEndpoints(eRender, mask) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for i in 0..coll.GetCount().unwrap_or(0) {
+            let Ok(dev) = coll.Item(i) else { continue };
+            let (Some(id), Some(name)) = (device_id(&dev), device_name(&dev)) else {
+                continue;
+            };
+            let active = dev.GetState().map(|s| s == DEVICE_STATE_ACTIVE).unwrap_or(false);
+            out.push(OutputDevice {
+                is_default: active && default_id.as_deref() == Some(id.as_str()),
+                id,
+                name,
+                active,
+            });
+        }
+        out.sort_by_key(|o| !o.active);
         out
     }
 }

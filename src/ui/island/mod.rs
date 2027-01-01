@@ -36,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES,
     WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_WINDOWPOSCHANGED,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_WINDOWPOSCHANGED,
     WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -175,6 +175,19 @@ fn ensure_window_class(hinstance: HINSTANCE) {
         };
         let _ = RegisterClassExW(&wc);
     });
+}
+
+/// One sound output in the Controls → Sound list.
+#[derive(Debug, Clone)]
+pub(super) struct SoundRow {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) active: bool,
+    pub(super) is_default: bool,
+    /// Its key ("F8"), empty when none is set.
+    pub(super) key: String,
+    /// False when another app holds that key.
+    pub(super) key_ok: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -384,7 +397,15 @@ pub(super) enum HitAction {
     BtToggleRadio,
     BtPage(i32),
     BtOpenSettings,
-    BtAddDevice,
+    /// Open / close the Bluetooth device list inside the Controls tab.
+    BtPanel(bool),
+    /// Open / close the sound-output list inside the Controls tab.
+    SoundPanel(bool),
+    /// Make this output (endpoint id) the default.
+    PickOutputId(String),
+    /// Start / stop waiting for the key that will select this output.
+    OutCapture(String),
+    OpenSoundSettings,
     /// Popup with every sound output; picking one makes it the default.
     ShowOutputMenu,
     /// Pick output `n` from the open list.
@@ -475,6 +496,12 @@ pub(super) struct LocalUiView<'a> {
     pub(super) agents_offset: usize,
     pub(super) mixer_offset: usize,
     pub(super) bt_offset: usize,
+    pub(super) bt_panel: bool,
+    /// Sound outputs shown inside the Controls tab (None: closed).
+    pub(super) sound_panel: Option<&'a [SoundRow]>,
+    /// Output id whose key is being set.
+    pub(super) out_capture: Option<&'a str>,
+    pub(super) out_offset: usize,
     /// Open sound-output list in the Music tab.
     pub(super) output_picker: Option<&'a [crate::services::audio_output::OutputDevice]>,
     pub(super) downloads_offset: usize,
@@ -742,6 +769,10 @@ struct IslandInner {
     agents_offset: usize,
     mixer_offset: usize,
     bt_offset: usize,
+    bt_panel: bool,
+    sound_panel: Option<Vec<SoundRow>>,
+    out_capture: Option<String>,
+    out_offset: usize,
     output_picker: Option<Vec<crate::services::audio_output::OutputDevice>>,
     downloads_offset: usize,
     vpn_offset: usize,
@@ -919,6 +950,10 @@ impl IslandWindow {
             agents_offset: 0,
             mixer_offset: 0,
             bt_offset: 0,
+            bt_panel: false,
+            sound_panel: None,
+            out_capture: None,
+            out_offset: 0,
             output_picker: None,
             downloads_offset: 0,
             vpn_offset: 0,
@@ -1514,6 +1549,181 @@ impl IslandInner {
         self.local_dirty = true;
     }
 
+    // --- Controls → Sound: output list with a key per output ---
+
+    fn build_sound_rows(&self) -> Vec<SoundRow> {
+        use crate::services::audio_output;
+        use crate::win32::hotkeys;
+        let keys = self
+            .state
+            .lock()
+            .map(|s| s.config.output_hotkeys.clone())
+            .unwrap_or_default();
+        let mut rows: Vec<SoundRow> = audio_output::list_outputs_all()
+            .into_iter()
+            .map(|o| SoundRow {
+                id: o.id,
+                name: o.name,
+                active: o.active,
+                is_default: o.is_default,
+                key: String::new(),
+                key_ok: true,
+            })
+            .collect();
+        for (i, k) in keys.iter().enumerate() {
+            let key = hotkeys::hotkey_label(k.mods, k.vk);
+            let key_ok = hotkeys::output_hotkey_ok(i);
+            if let Some(r) = rows.iter_mut().find(|r| r.id == k.id) {
+                r.key = key;
+                r.key_ok = key_ok;
+            } else {
+                // Known only from its key (device not present right now).
+                rows.push(SoundRow {
+                    id: k.id.clone(),
+                    name: k.name.clone(),
+                    active: false,
+                    is_default: false,
+                    key,
+                    key_ok,
+                });
+            }
+        }
+        rows
+    }
+
+    fn set_sound_panel(&mut self, open: bool) {
+        self.end_out_capture();
+        self.out_offset = 0;
+        if open {
+            self.bt_panel = false;
+            self.sound_panel = Some(self.build_sound_rows());
+        } else {
+            self.sound_panel = None;
+        }
+        self.local_dirty = true;
+    }
+
+    fn reapply_output_hotkeys(&self) {
+        let keys: Vec<(u32, u32)> = self
+            .state
+            .lock()
+            .map(|s| s.config.output_hotkeys.iter().map(|k| (k.mods, k.vk)).collect())
+            .unwrap_or_default();
+        crate::win32::hotkeys::apply_output_hotkeys(&keys);
+    }
+
+    fn end_out_capture(&mut self) {
+        if self.out_capture.take().is_some() {
+            self.set_typing_window(false);
+            // Keys were released while one was being set; take them again.
+            self.reapply_output_hotkeys();
+            if self.sound_panel.is_some() {
+                self.sound_panel = Some(self.build_sound_rows());
+            }
+            self.local_dirty = true;
+        }
+    }
+
+    fn toggle_out_capture(&mut self, id: String) {
+        if self.out_capture.as_deref() == Some(id.as_str()) {
+            self.end_out_capture();
+            return;
+        }
+        let was = self.out_capture.is_some();
+        self.out_capture = Some(id);
+        if !was {
+            // Our own keys must reach the window while a new one is chosen.
+            crate::win32::hotkeys::apply_output_hotkeys(&[]);
+            self.set_typing_window(true);
+        }
+        self.local_dirty = true;
+    }
+
+    /// A key pressed while an output waits for its key. Esc cancels,
+    /// Backspace / Delete removes the key.
+    fn handle_out_capture_key(&mut self, vk: u16) -> bool {
+        let Some(id) = self.out_capture.clone() else {
+            return false;
+        };
+        match vk {
+            // Modifiers alone: keep waiting.
+            0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5 => return true,
+            0x1B => {
+                self.end_out_capture();
+                return true;
+            }
+            _ => {}
+        }
+        let down = |k: i32| unsafe { (GetKeyState(k) as u16 & 0x8000) != 0 };
+        let mut mods = 0u32;
+        if down(0x12) {
+            mods |= 1;
+        }
+        if down(0x11) {
+            mods |= 2;
+        }
+        if down(0x10) {
+            mods |= 4;
+        }
+        if down(0x5B) || down(0x5C) {
+            mods |= 8;
+        }
+        let clear = matches!(vk, 0x08 | 0x2E) && mods == 0;
+        // Keys used for typing need Ctrl, Alt or Win, or they would stop working everywhere.
+        let typing = matches!(vk, 0x09 | 0x0D | 0x20 | 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE2);
+        if !clear && typing && mods & (1 | 2 | 8) == 0 {
+            return true;
+        }
+        let name = self
+            .sound_panel
+            .as_ref()
+            .and_then(|rows| rows.iter().find(|r| r.id == id))
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        if let Ok(mut s) = self.state.lock() {
+            let list = &mut s.config.output_hotkeys;
+            list.retain(|k| k.id != id && !(k.vk == vk as u32 && k.mods == mods));
+            if !clear {
+                list.push(crate::config::OutputHotkey {
+                    id: id.clone(),
+                    name,
+                    mods,
+                    vk: vk as u32,
+                });
+            }
+            let _ = s.config.save();
+        }
+        self.end_out_capture();
+        true
+    }
+
+    fn pick_output_id(&mut self, id: &str) {
+        use crate::services::audio_output;
+        let Some(row) = self
+            .sound_panel
+            .as_ref()
+            .and_then(|rows| rows.iter().find(|r| r.id == id).cloned())
+        else {
+            return;
+        };
+        if row.active && !row.is_default && audio_output::set_default_output(id) {
+            if let Ok(mut s) = self.state.lock() {
+                s.audio_output_name = Some(row.name.clone());
+                s.push_notice(
+                    "Sound output",
+                    audio_output::short_output_label(&row.name),
+                    None,
+                    crate::state::NoticeKind::Volume,
+                );
+                s.dirty_island = true;
+            }
+        }
+        if self.sound_panel.is_some() {
+            self.sound_panel = Some(self.build_sound_rows());
+        }
+        self.local_dirty = true;
+    }
+
     fn pick_output(&mut self, i: usize) {
         use crate::services::audio_output;
         let Some(outs) = self.output_picker.take() else {
@@ -1827,6 +2037,9 @@ impl IslandInner {
     }
 
     fn handle_key_down(&mut self, vk: u16) -> bool {
+        if self.out_capture.is_some() {
+            return self.handle_out_capture_key(vk);
+        }
         if self.cal_focus.is_some() {
             return self.handle_cal_key(vk);
         }
@@ -2788,7 +3001,6 @@ impl IslandInner {
                 IslandTab::Scratchpad if self.notes_view_tasks => 300.0,
                 IslandTab::Calendar => 300.0,
                 IslandTab::Mixer => 244.0,
-                IslandTab::Bluetooth => 252.0,
                 IslandTab::Controls => 236.0,
                 _ => 228.0,
             };
@@ -3061,6 +3273,10 @@ impl IslandInner {
             agents_offset: self.agents_offset,
             mixer_offset: self.mixer_offset,
             bt_offset: self.bt_offset,
+            bt_panel: self.bt_panel,
+            sound_panel: self.sound_panel.as_deref(),
+            out_capture: self.out_capture.as_deref(),
+            out_offset: self.out_offset,
             output_picker: self.output_picker.as_deref(),
             downloads_offset: self.downloads_offset,
             vpn_offset: self.vpn_offset,
@@ -3490,6 +3706,38 @@ impl IslandInner {
 
                 let list_delta = self.list_wheel_step(delta);
                 match active_tab {
+                    IslandTab::Controls if self.sound_panel.is_some() => {
+                        let len = self.sound_panel.as_ref().map_or(0, |r| r.len());
+                        if let Some(next) = scroll_list_offset(
+                            self.out_offset,
+                            len,
+                            surface::BT_ROWS,
+                            list_delta,
+                            reverse_scroll,
+                            1,
+                        ) {
+                            self.out_offset = next;
+                            self.local_dirty = true;
+                        }
+                    }
+                    IslandTab::Controls if self.bt_panel => {
+                        let bt_len = self
+                            .state
+                            .lock()
+                            .map(|s| s.bluetooth.devices.len())
+                            .unwrap_or(0);
+                        if let Some(next) = scroll_list_offset(
+                            self.bt_offset,
+                            bt_len,
+                            surface::BT_ROWS,
+                            list_delta,
+                            reverse_scroll,
+                            1,
+                        ) {
+                            self.bt_offset = next;
+                            self.local_dirty = true;
+                        }
+                    }
                     IslandTab::Controls => {
                         if vpn_len > 2 {
                             if let Some(next) = scroll_list_offset(
@@ -3887,6 +4135,9 @@ impl IslandInner {
     }
 
     fn execute_action(&mut self, action: HitAction) {
+        if self.out_capture.is_some() && !matches!(action, HitAction::OutCapture(_)) {
+            self.end_out_capture();
+        }
         if self.output_picker.is_some()
             && !matches!(action, HitAction::PickOutput(_) | HitAction::ShowOutputMenu)
         {
@@ -3928,8 +4179,15 @@ impl IslandInner {
                 if tab == IslandTab::Scratchpad && self.notes_view_snippets {
                     self.ensure_snippets_loaded();
                 }
-                if tab == IslandTab::Bluetooth {
+                if tab == IslandTab::Controls {
                     crate::services::bluetooth::request(crate::services::bluetooth::BtCommand::Refresh);
+                }
+                if tab != IslandTab::Controls && self.bt_panel {
+                    self.bt_panel = false;
+                    self.bt_offset = 0;
+                }
+                if tab != IslandTab::Controls && self.sound_panel.is_some() {
+                    self.set_sound_panel(false);
                 }
                 if let Ok(mut s) = self.state.lock() {
                     s.active_tab = tab;
@@ -4978,8 +5236,22 @@ impl IslandInner {
             HitAction::BtOpenSettings => {
                 crate::services::bluetooth::open_uri("ms-settings:bluetooth");
             }
-            HitAction::BtAddDevice => {
-                crate::services::bluetooth::open_uri("ms-settings-connectabledevices:devicediscovery");
+            HitAction::SoundPanel(open) => self.set_sound_panel(open),
+            HitAction::PickOutputId(id) => self.pick_output_id(&id),
+            HitAction::OutCapture(id) => self.toggle_out_capture(id),
+            HitAction::OpenSoundSettings => {
+                crate::services::bluetooth::open_uri("ms-settings:sound");
+            }
+            HitAction::BtPanel(open) => {
+                if open {
+                    self.set_sound_panel(false);
+                }
+                self.bt_panel = open;
+                self.bt_offset = 0;
+                if open {
+                    crate::services::bluetooth::request(crate::services::bluetooth::BtCommand::Refresh);
+                }
+                self.local_dirty = true;
             }
             HitAction::ShowOutputMenu => {
                 self.show_output_menu();
@@ -5196,7 +5468,18 @@ unsafe extern "system" fn island_wnd_proc(
                         return LRESULT(0);
                     }
                 }
+                WM_SYSKEYDOWN => {
+                    // F10 and Alt+key arrive here; only wanted while a key is being set.
+                    if inner.out_capture.is_some()
+                        && inner.handle_key_down((wparam.0 & 0xFFFF) as u16)
+                    {
+                        return LRESULT(0);
+                    }
+                }
                 WM_KILLFOCUS => {
+                    if inner.out_capture.is_some() {
+                        inner.end_out_capture();
+                    }
                     if inner.clip_search_focused {
                         inner.set_clip_search_focus(false);
                     }
@@ -5629,7 +5912,7 @@ fn target_tab_for_collapsed_state(s: &SharedState) -> Option<IslandTab> {
                     return Some(IslandTab::Controls);
                 }
                 NoticeKind::Obs => return Some(IslandTab::Tools),
-                NoticeKind::Bluetooth => return Some(IslandTab::Bluetooth),
+                NoticeKind::Bluetooth => return Some(IslandTab::Controls),
                 NoticeKind::Task => return Some(IslandTab::Scratchpad),
                 NoticeKind::Calendar => return Some(IslandTab::Calendar),
                 NoticeKind::Info | NoticeKind::Success | NoticeKind::Warning => {

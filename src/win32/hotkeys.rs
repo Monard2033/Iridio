@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Mutex;
+
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_NOREPEAT, MOD_SHIFT,
@@ -164,5 +167,100 @@ pub fn unregister_hotkeys(hwnd: HWND) {
         for spec in HOTKEY_SPECS {
             let _ = UnregisterHotKey(hwnd, spec.id);
         }
+    }
+}
+
+// --- Sound-output keys (set in Controls → Sound) ---
+
+/// `WM_HOTKEY` ids from here up are sound-output keys: id - base = index in
+/// `AppConfig::output_hotkeys`.
+pub const HOTKEY_OUTPUT_BASE: i32 = 100;
+
+static HOST: AtomicIsize = AtomicIsize::new(0);
+/// Per configured key: did Windows accept it (false = another app holds it).
+static OUTPUT_KEYS: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+/// The window that receives `WM_HOTKEY` (call once, on its own thread).
+pub fn set_host(hwnd: HWND) {
+    HOST.store(hwnd.0 as isize, Ordering::Relaxed);
+}
+
+/// Replace the registered sound-output keys with `keys` (`(mods, vk)` each).
+/// Must run on the host window's thread.
+pub fn apply_output_hotkeys(keys: &[(u32, u32)]) {
+    let hwnd = HWND(HOST.load(Ordering::Relaxed) as *mut core::ffi::c_void);
+    if hwnd.0.is_null() {
+        return;
+    }
+    let Ok(mut held) = OUTPUT_KEYS.lock() else {
+        return;
+    };
+    unsafe {
+        for i in 0..held.len() {
+            let _ = UnregisterHotKey(hwnd, HOTKEY_OUTPUT_BASE + i as i32);
+        }
+        held.clear();
+        for (i, &(mods, vk)) in keys.iter().enumerate() {
+            let ok = vk != 0
+                && RegisterHotKey(
+                    hwnd,
+                    HOTKEY_OUTPUT_BASE + i as i32,
+                    HOT_KEY_MODIFIERS((mods & 0xF) | MOD_NOREPEAT.0),
+                    vk,
+                )
+                .is_ok();
+            held.push(ok);
+        }
+    }
+}
+
+/// Whether the `i`-th sound-output key is registered.
+pub fn output_hotkey_ok(i: usize) -> bool {
+    OUTPUT_KEYS.lock().ok().and_then(|h| h.get(i).copied()).unwrap_or(false)
+}
+
+/// "Ctrl+Alt+F8" style name of a key.
+pub fn hotkey_label(mods: u32, vk: u32) -> String {
+    let mut s = String::new();
+    for (bit, name) in [(2, "Ctrl+"), (1, "Alt+"), (4, "Shift+"), (8, "Win+")] {
+        if mods & bit != 0 {
+            s.push_str(name);
+        }
+    }
+    let key = match vk {
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        0x30..=0x39 | 0x41..=0x5A => ((vk as u8) as char).to_string(),
+        0x60..=0x69 => format!("Num{}", vk - 0x60),
+        0x20 => "Space".into(),
+        0x21 => "PgUp".into(),
+        0x22 => "PgDn".into(),
+        0x23 => "End".into(),
+        0x24 => "Home".into(),
+        0x25 => "Left".into(),
+        0x26 => "Up".into(),
+        0x27 => "Right".into(),
+        0x28 => "Down".into(),
+        0x2D => "Ins".into(),
+        0x13 => "Pause".into(),
+        0x91 => "ScrLk".into(),
+        0x6A => "Num*".into(),
+        0x6B => "Num+".into(),
+        0x6D => "Num-".into(),
+        0x6F => "Num/".into(),
+        other => format!("Key{other:02X}"),
+    };
+    s.push_str(&key);
+    s
+}
+
+#[cfg(test)]
+mod output_key_tests {
+    use super::hotkey_label;
+
+    #[test]
+    fn labels() {
+        assert_eq!(hotkey_label(0, 0x77), "F8");
+        assert_eq!(hotkey_label(3, 0x79), "Ctrl+Alt+F10");
+        assert_eq!(hotkey_label(4, 0x41), "Shift+A");
     }
 }

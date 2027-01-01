@@ -14,7 +14,6 @@ pub type AppState = Arc<Mutex<SharedState>>;
 pub enum IslandTab {
     Music,
     Controls,
-    Bluetooth,
     Notifications,
     Files,
     Clipboard,
@@ -32,7 +31,6 @@ impl IslandTab {
     pub const ALL: &'static [IslandTab] = &[
         IslandTab::Music,
         IslandTab::Controls,
-        IslandTab::Bluetooth,
         IslandTab::Notifications,
         IslandTab::Files,
         IslandTab::Clipboard,
@@ -50,7 +48,6 @@ impl IslandTab {
         match self {
             IslandTab::Music => "Music",
             IslandTab::Controls => "Controls",
-            IslandTab::Bluetooth => "Bluetooth",
             IslandTab::Notifications => "Alerts",
             IslandTab::Files => "Files",
             IslandTab::Clipboard => "Clip",

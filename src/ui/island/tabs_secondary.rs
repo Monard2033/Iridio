@@ -3041,7 +3041,8 @@ fn bt_kind_icon(kind: crate::state::BtKind) -> IconId {
     }
 }
 
-pub(super) fn render_tab_bluetooth(
+/// Bluetooth device list shown inside the Controls tab (opened from its Bluetooth tile).
+pub(super) fn render_bt_mini_panel(
     canvas: &Canvas<'_>,
     x: f32,
     y: f32,
@@ -3063,190 +3064,126 @@ pub(super) fn render_tab_bluetooth(
         Rgba::from_hex(0x60A5FA)
     };
     let radio_on = bt.radio_on.unwrap_or(false);
-    let connected = bt.devices.iter().filter(|d| d.connected).count();
+    let r = 13.0 * scale;
+    canvas.fill_rounded_rect(x, y, w, h, r, r, blue.with_alpha(0.07));
+    canvas.stroke_rounded_rect(x, y, w, h, r, r, hairline, blue.with_alpha(0.32));
 
-    // Header card: icon, "Bluetooth", state, switch
-    let head_h = 34.0 * scale;
-    canvas.fill_rounded_rect(x, y, w, head_h, 9.0 * scale, 9.0 * scale, palette.ink(0.06));
-    canvas.stroke_rounded_rect(x, y, w, head_h, 9.0 * scale, 9.0 * scale, hairline, palette.ink(0.11));
-    let ic_r = 11.0 * scale;
-    let ic_cx = x + 8.0 * scale + ic_r;
-    let ic_cy = y + head_h * 0.5;
-    canvas.fill_circle(
-        ic_cx,
-        ic_cy,
-        ic_r,
-        if radio_on {
-            blue.with_alpha(0.20)
-        } else {
-            palette.ink(0.08)
-        },
-    );
-    icons::draw_icon(
+    let pad = 7.0 * scale;
+    let head_h = 20.0 * scale;
+    let hy = y + pad;
+    // Header: back, title, state, settings, switch
+    draw_icon_pill(
         canvas,
-        IconId::Bluetooth,
-        ic_cx,
-        ic_cy,
-        13.0 * scale,
-        if radio_on { blue } else { palette.text_muted },
-        1.3 * scale,
+        x + pad,
+        hy,
+        22.0 * scale,
+        head_h,
+        IconId::ChevronLeft,
+        false,
+        scale,
+        palette,
+        hover_pos,
+        hits,
+        HitAction::BtPanel(false),
     );
-    let tx = ic_cx + ic_r + 8.0 * scale;
+    let tx = x + pad + 28.0 * scale;
     canvas.draw_text(
         "Bluetooth",
         tx,
-        y + 3.0 * scale,
-        w * 0.5,
-        head_h * 0.5,
+        hy,
+        58.0 * scale,
+        head_h,
         font,
-        11.0 * scale,
+        10.5 * scale,
         true,
         palette.text_primary,
         TextAlign::Left,
     );
+    let rows = super::surface::BT_ROWS;
+    let total = bt.devices.len();
+    let start = offset.min(total.saturating_sub(rows));
+    let connected = bt.devices.iter().filter(|d| d.connected).count();
     let sub = match bt.radio_on {
         None => "Not available".to_string(),
         Some(false) => "Off".to_string(),
-        Some(true) if connected == 0 => "On · nothing connected".to_string(),
-        Some(true) => format!("On · {connected} connected"),
+        Some(true) if total > rows => format!("{}–{} of {total}", start + 1, (start + rows).min(total)),
+        Some(true) if connected == 0 => "On".to_string(),
+        Some(true) => format!("{connected} connected"),
     };
-    canvas.draw_text(
-        &sub,
-        tx,
-        y + head_h * 0.5 - 1.0 * scale,
-        w * 0.6,
-        head_h * 0.5,
-        font,
-        9.0 * scale,
-        false,
-        palette.text_secondary,
-        TextAlign::Left,
-    );
+    let sw_w = 30.0 * scale;
+    let sw_h = 16.0 * scale;
+    let gear_w = 22.0 * scale;
+    let mut right = x + w - pad;
     if bt.radio_on.is_some() {
-        let sw_w = 34.0 * scale;
-        let sw_h = 18.0 * scale;
-        let sx = x + w - sw_w - 10.0 * scale;
-        let sy = y + (head_h - sw_h) * 0.5;
-        let hov = is_hovered(hover_pos, sx - 4.0 * scale, y, sw_w + 8.0 * scale, head_h);
+        let sx = right - sw_w;
+        let sy = hy + (head_h - sw_h) * 0.5;
+        let hov = is_hovered(hover_pos, sx - 3.0 * scale, hy, sw_w + 6.0 * scale, head_h);
         let track = if radio_on {
             blue.with_alpha(if hov { 1.0 } else { 0.9 })
         } else {
             palette.ink(if hov { 0.22 } else { 0.16 })
         };
         canvas.fill_rounded_rect(sx, sy, sw_w, sw_h, sw_h * 0.5, sw_h * 0.5, track);
-        let knob_r = sw_h * 0.5 - 2.5 * scale;
         let kx = if radio_on {
             sx + sw_w - sw_h * 0.5
         } else {
             sx + sw_h * 0.5
         };
-        canvas.fill_circle(kx, sy + sw_h * 0.5, knob_r, Rgba::WHITE);
-        push_hit(hits, sx - 4.0 * scale, y, sw_w + 8.0 * scale, head_h, HitAction::BtToggleRadio);
+        canvas.fill_circle(kx, sy + sw_h * 0.5, sw_h * 0.5 - 2.2 * scale, Rgba::WHITE);
+        push_hit(hits, sx - 3.0 * scale, hy, sw_w + 6.0 * scale, head_h, HitAction::BtToggleRadio);
+        right = sx - 6.0 * scale;
     }
-
-    // Footer buttons
-    let foot_h = 24.0 * scale;
-    let fy = y + h - foot_h;
-    let gap = 6.0 * scale;
-    let fw = (w - gap * 2.0) / 3.0;
-    let foot = [
-        (IconId::Plus, "Add device", HitAction::BtAddDevice),
-        (IconId::Gear, "Settings", HitAction::BtOpenSettings),
-        (IconId::VolumeHigh, "Sound output", HitAction::ShowOutputMenu),
-    ];
-    for (i, (icon, label, action)) in foot.into_iter().enumerate() {
-        draw_icon_text_pill(
-            canvas,
-            x + i as f32 * (fw + gap),
-            fy,
-            fw,
-            foot_h,
-            icon,
-            label,
-            false,
-            scale,
-            palette,
-            font,
-            hover_pos,
-            hits,
-            action,
-        );
-    }
-
-    // Device list
-    let list_top = y + head_h + 6.0 * scale;
-    let hdr_h = 16.0 * scale;
-    let total = bt.devices.len();
+    draw_icon_pill(
+        canvas,
+        right - gear_w,
+        hy,
+        gear_w,
+        head_h,
+        IconId::Gear,
+        false,
+        scale,
+        palette,
+        hover_pos,
+        hits,
+        HitAction::BtOpenSettings,
+    );
+    right -= gear_w + 6.0 * scale;
+    let sub_x = tx + 58.0 * scale;
     canvas.draw_text(
-        &format!("PAIRED DEVICES ({total})"),
-        x + 2.0 * scale,
-        list_top,
-        w * 0.6,
-        hdr_h,
+        &sub,
+        sub_x,
+        hy,
+        (right - sub_x).max(10.0),
+        head_h,
         font,
         8.8 * scale,
-        true,
-        palette.text_muted,
+        false,
+        palette.text_secondary,
         TextAlign::Left,
     );
-    let rows = super::surface::BT_ROWS;
-    if total > rows {
-        draw_icon_pill(
-            canvas,
-            x + w - 52.0 * scale,
-            list_top - 1.0 * scale,
-            24.0 * scale,
-            17.0 * scale,
-            IconId::ChevronLeft,
-            false,
-            scale,
-            palette,
-            hover_pos,
-            hits,
-            HitAction::BtPage(-1),
-        );
-        draw_icon_pill(
-            canvas,
-            x + w - 25.0 * scale,
-            list_top - 1.0 * scale,
-            24.0 * scale,
-            17.0 * scale,
-            IconId::ChevronRight,
-            false,
-            scale,
-            palette,
-            hover_pos,
-            hits,
-            HitAction::BtPage(1),
-        );
-    }
-    let ly = list_top + hdr_h + 3.0 * scale;
-    let lh = (fy - 6.0 * scale) - ly;
-    if bt.radio_on == Some(false) {
+
+    // Device rows
+    let ly = hy + head_h + 5.0 * scale;
+    let lh = (y + h - pad) - ly;
+    let lx = x + pad;
+    let lw = w - pad * 2.0;
+    let empty = if bt.radio_on == Some(false) {
+        Some("Bluetooth is off")
+    } else if total == 0 {
+        Some(if bt.radio_on.is_none() {
+            "Reading devices…"
+        } else {
+            "No paired devices"
+        })
+    } else {
+        None
+    };
+    if let Some(msg) = empty {
         canvas.draw_text(
-            "Bluetooth is off — turn it on to see your devices",
-            x,
+            msg,
+            lx,
             ly,
-            w,
-            lh,
-            font,
-            10.0 * scale,
-            false,
-            palette.text_muted,
-            TextAlign::Center,
-        );
-        return;
-    }
-    if total == 0 {
-        canvas.draw_text(
-            if bt.radio_on.is_none() {
-                "Reading Bluetooth devices…"
-            } else {
-                "No paired devices — press Add device"
-            },
-            x,
-            ly,
-            w,
+            lw,
             lh,
             font,
             10.0 * scale,
@@ -3257,56 +3194,55 @@ pub(super) fn render_tab_bluetooth(
         return;
     }
     let rgap = 4.0 * scale;
-    let row_h = ((lh - rgap * (rows as f32 - 1.0)) / rows as f32).clamp(22.0 * scale, 30.0 * scale);
-    let start = offset.min(total.saturating_sub(rows));
+    let row_h = ((lh - rgap * (rows as f32 - 1.0)) / rows as f32).clamp(20.0 * scale, 36.0 * scale);
     for (slot, d) in bt.devices.iter().skip(start).take(rows).enumerate() {
         let ry = ly + slot as f32 * (row_h + rgap);
         let tone = if d.connected { blue } else { palette.text_muted };
+        let rr = 8.0 * scale;
         canvas.fill_rounded_rect(
-            x,
+            lx,
             ry,
-            w,
+            lw,
             row_h,
-            8.0 * scale,
-            8.0 * scale,
+            rr,
+            rr,
             if d.connected {
-                blue.with_alpha(0.08)
+                blue.with_alpha(0.10)
             } else {
-                palette.ink(0.04)
+                palette.ink(0.05)
             },
         );
         canvas.stroke_rounded_rect(
-            x,
+            lx,
             ry,
-            w,
+            lw,
             row_h,
-            8.0 * scale,
-            8.0 * scale,
+            rr,
+            rr,
             hairline,
             if d.connected {
                 blue.with_alpha(0.30)
             } else {
-                palette.ink(0.08)
+                palette.ink(0.09)
             },
         );
-        let icx = x + 16.0 * scale;
-        canvas.fill_circle(icx, ry + row_h * 0.5, 9.5 * scale, tone.with_alpha(0.16));
+        let icx = lx + 14.0 * scale;
+        canvas.fill_circle(icx, ry + row_h * 0.5, 9.0 * scale, tone.with_alpha(0.16));
         icons::draw_icon(
             canvas,
             bt_kind_icon(d.kind),
             icx,
             ry + row_h * 0.5,
-            12.0 * scale,
+            11.5 * scale,
             tone,
             1.2 * scale,
         );
 
-        // Right side: action button, then battery
-        let mut right = x + w - 6.0 * scale;
+        let mut right = lx + lw - 5.0 * scale;
         let busy = bt.busy.as_deref() == Some(d.name.as_str());
         if d.audio {
-            let bw_ = 74.0 * scale;
-            let bh_ = (row_h - 8.0 * scale).max(16.0 * scale);
+            let bw_ = 68.0 * scale;
+            let bh_ = (row_h - 8.0 * scale).clamp(15.0 * scale, 20.0 * scale);
             let bx_ = right - bw_;
             let by_ = ry + (row_h - bh_) * 0.5;
             let label = if busy {
@@ -3327,58 +3263,10 @@ pub(super) fn render_tab_bluetooth(
                 canvas, bx_, by_, bw_, bh_, label, false, scale, palette, font, hover_pos, hits,
                 action,
             );
-            right = bx_ - 8.0 * scale;
+            right = bx_ - 6.0 * scale;
         }
-        if d.connected {
-            if let Some(b) = d.battery {
-                let col = if b <= 20 {
-                    palette.danger
-                } else {
-                    palette.text_secondary
-                };
-                let bw_body = 16.0 * scale;
-                let bh_body = 8.0 * scale;
-                let tw = 30.0 * scale;
-                let bx0 = right - tw - bw_body - 4.0 * scale;
-                let by0 = ry + (row_h - bh_body) * 0.5;
-                canvas.stroke_rounded_rect(bx0, by0, bw_body, bh_body, 2.0 * scale, 2.0 * scale, hairline.max(1.0), col);
-                canvas.fill_rounded_rect(
-                    bx0 + bw_body + 0.5 * scale,
-                    by0 + bh_body * 0.3,
-                    1.6 * scale,
-                    bh_body * 0.4,
-                    0.8 * scale,
-                    0.8 * scale,
-                    col,
-                );
-                let inner = (bw_body - 3.0 * scale) * (b as f32 / 100.0);
-                canvas.fill_rounded_rect(
-                    bx0 + 1.5 * scale,
-                    by0 + 1.5 * scale,
-                    inner.max(1.0),
-                    bh_body - 3.0 * scale,
-                    1.0 * scale,
-                    1.0 * scale,
-                    if b <= 20 { palette.danger } else { palette.success },
-                );
-                canvas.draw_text(
-                    &format!("{b}%"),
-                    right - tw,
-                    ry,
-                    tw,
-                    row_h,
-                    font,
-                    9.5 * scale,
-                    true,
-                    palette.text_primary,
-                    TextAlign::Right,
-                );
-                right = bx0 - 8.0 * scale;
-            }
-        }
-
-        let nx = icx + 15.0 * scale;
-        let nw = (right - nx).max(30.0);
+        let nx = icx + 14.0 * scale;
+        let nw = (right - nx).max(24.0);
         canvas.draw_text(
             &d.name,
             nx,
@@ -3386,17 +3274,21 @@ pub(super) fn render_tab_bluetooth(
             nw,
             row_h * 0.55,
             font,
-            10.2 * scale,
+            9.8 * scale,
             true,
             palette.text_primary,
             TextAlign::Left,
         );
+        let low = d.connected && d.battery.is_some_and(|b| b <= 20);
         let status = if busy {
             "Working…".to_string()
         } else if d.connected {
-            format!("Connected · {}", d.kind.label())
+            match d.battery {
+                Some(b) => format!("Connected · {b}%"),
+                None => "Connected".to_string(),
+            }
         } else {
-            format!("Not connected · {}", d.kind.label())
+            "Not connected".to_string()
         };
         canvas.draw_text(
             &status,
@@ -3405,14 +3297,304 @@ pub(super) fn render_tab_bluetooth(
             nw,
             row_h * 0.5,
             font,
-            8.6 * scale,
+            8.4 * scale,
             false,
-            if d.connected {
+            if low {
+                palette.danger
+            } else if d.connected {
                 blue
             } else {
                 palette.text_muted
             },
             TextAlign::Left,
         );
+    }
+}
+
+/// Sound outputs shown inside the Controls tab (opened from its Sound tile):
+/// click a row to make it the default, click its key chip to set a global key.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_sound_mini_panel(
+    canvas: &Canvas<'_>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    scale: f32,
+    state: &RenderSnapshot,
+    palette: &SurfacePalette,
+    font: &str,
+    rows_data: &[super::SoundRow],
+    capture: Option<&str>,
+    offset: usize,
+    hover_pos: Option<(f32, f32)>,
+    hits: &mut Option<&mut Vec<HitRegion>>,
+) {
+    use crate::services::audio_output::short_output_label;
+    let hairline = (0.75 * scale).max(0.5);
+    let sky = if palette.is_light {
+        Rgba::from_hex(0x0284C7)
+    } else {
+        Rgba::from_hex(0x38BDF8)
+    };
+    let r = 13.0 * scale;
+    canvas.fill_rounded_rect(x, y, w, h, r, r, sky.with_alpha(0.07));
+    canvas.stroke_rounded_rect(x, y, w, h, r, r, hairline, sky.with_alpha(0.32));
+
+    let pad = 7.0 * scale;
+    let head_h = 20.0 * scale;
+    let hy = y + pad;
+    draw_icon_pill(
+        canvas,
+        x + pad,
+        hy,
+        22.0 * scale,
+        head_h,
+        IconId::ChevronLeft,
+        false,
+        scale,
+        palette,
+        hover_pos,
+        hits,
+        HitAction::SoundPanel(false),
+    );
+    let tx = x + pad + 28.0 * scale;
+    canvas.draw_text(
+        "Sound",
+        tx,
+        hy,
+        40.0 * scale,
+        head_h,
+        font,
+        10.5 * scale,
+        true,
+        palette.text_primary,
+        TextAlign::Left,
+    );
+    let rows = super::surface::BT_ROWS;
+    let total = rows_data.len();
+    let start = offset.min(total.saturating_sub(rows));
+    let muted = state.audio.master_muted;
+    let sub = if total > rows {
+        format!("{}–{} of {total}", start + 1, (start + rows).min(total))
+    } else if muted {
+        "Muted".to_string()
+    } else {
+        format!("{}%", (state.audio.master_volume * 100.0).round() as u32)
+    };
+    let pill_w = 22.0 * scale;
+    let mut right = x + w - pad;
+    draw_icon_pill(
+        canvas,
+        right - pill_w,
+        hy,
+        pill_w,
+        head_h,
+        IconId::Gear,
+        false,
+        scale,
+        palette,
+        hover_pos,
+        hits,
+        HitAction::OpenSoundSettings,
+    );
+    right -= pill_w + 5.0 * scale;
+    draw_icon_pill(
+        canvas,
+        right - pill_w,
+        hy,
+        pill_w,
+        head_h,
+        if muted {
+            IconId::VolumeMute
+        } else {
+            IconId::VolumeHigh
+        },
+        muted,
+        scale,
+        palette,
+        hover_pos,
+        hits,
+        HitAction::ToggleMasterMute,
+    );
+    right -= pill_w + 6.0 * scale;
+    let sub_x = tx + 40.0 * scale;
+    canvas.draw_text(
+        &sub,
+        sub_x,
+        hy,
+        (right - sub_x).max(10.0),
+        head_h,
+        font,
+        8.8 * scale,
+        false,
+        palette.text_secondary,
+        TextAlign::Left,
+    );
+
+    let ly = hy + head_h + 5.0 * scale;
+    let lh = (y + h - pad) - ly;
+    let lx = x + pad;
+    let lw = w - pad * 2.0;
+    if total == 0 {
+        canvas.draw_text(
+            "No sound outputs",
+            lx,
+            ly,
+            lw,
+            lh,
+            font,
+            10.0 * scale,
+            false,
+            palette.text_muted,
+            TextAlign::Center,
+        );
+        return;
+    }
+    let default_name = state.audio_output_name.as_deref();
+    let rgap = 4.0 * scale;
+    let row_h = ((lh - rgap * (rows as f32 - 1.0)) / rows as f32).clamp(20.0 * scale, 36.0 * scale);
+    for (slot, d) in rows_data.iter().skip(start).take(rows).enumerate() {
+        let ry = ly + slot as f32 * (row_h + rgap);
+        let is_default = d.active
+            && match default_name {
+                Some(n) => n == d.name,
+                None => d.is_default,
+            };
+        let tone = if is_default {
+            sky
+        } else if d.active {
+            palette.text_secondary
+        } else {
+            palette.text_muted
+        };
+        // Key chip on the right
+        // Wider for a key with modifiers ("Ctrl+Alt+F10").
+        let chip_w = if d.key.chars().count() > 6 { 92.0 } else { 62.0 } * scale;
+        let chip_h = (row_h - 8.0 * scale).clamp(15.0 * scale, 20.0 * scale);
+        let chip_x = lx + lw - 5.0 * scale - chip_w;
+        let chip_y = ry + (row_h - chip_h) * 0.5;
+        let capturing = capture == Some(d.id.as_str());
+        let row_w = chip_x - 4.0 * scale - lx;
+        let hov = d.active && !is_default && is_hovered(hover_pos, lx, ry, row_w, row_h);
+        let rr = 8.0 * scale;
+        canvas.fill_rounded_rect(
+            lx,
+            ry,
+            lw,
+            row_h,
+            rr,
+            rr,
+            if is_default {
+                sky.with_alpha(0.12)
+            } else if hov {
+                palette.ink(0.10)
+            } else {
+                palette.ink(0.05)
+            },
+        );
+        canvas.stroke_rounded_rect(
+            lx,
+            ry,
+            lw,
+            row_h,
+            rr,
+            rr,
+            hairline,
+            if is_default {
+                sky.with_alpha(0.34)
+            } else {
+                palette.ink(0.09)
+            },
+        );
+        let lname = d.name.to_ascii_lowercase();
+        let icon = if ["headphone", "headset", "buds", "earphone", "airpods"]
+            .iter()
+            .any(|k| lname.contains(k))
+        {
+            IconId::Headphones
+        } else if ["nvidia", "hdmi", "display", "intel"].iter().any(|k| lname.contains(k)) {
+            IconId::Monitor
+        } else {
+            IconId::VolumeHigh
+        };
+        let icx = lx + 14.0 * scale;
+        canvas.fill_circle(icx, ry + row_h * 0.5, 9.0 * scale, tone.with_alpha(0.16));
+        icons::draw_icon(canvas, icon, icx, ry + row_h * 0.5, 11.5 * scale, tone, 1.2 * scale);
+
+        let label = if capturing {
+            "Press key"
+        } else if d.key.is_empty() {
+            "Set key"
+        } else {
+            d.key.as_str()
+        };
+        draw_small_pill(
+            canvas,
+            chip_x,
+            chip_y,
+            chip_w,
+            chip_h,
+            label,
+            capturing || !d.key.is_empty(),
+            scale,
+            palette,
+            font,
+            hover_pos,
+            hits,
+            HitAction::OutCapture(d.id.clone()),
+        );
+
+        let nx = icx + 14.0 * scale;
+        let nw = (chip_x - 6.0 * scale - nx).max(24.0);
+        canvas.draw_text(
+            &short_output_label(&d.name),
+            nx,
+            ry + 1.0 * scale,
+            nw,
+            row_h * 0.55,
+            font,
+            9.8 * scale,
+            true,
+            if d.active {
+                palette.text_primary
+            } else {
+                palette.text_secondary
+            },
+            TextAlign::Left,
+        );
+        let key_taken = !d.key.is_empty() && !d.key_ok && !capturing;
+        let status = if capturing {
+            "Esc cancels · Del removes"
+        } else if key_taken {
+            "Key used by another app"
+        } else if is_default {
+            "Default"
+        } else if d.active {
+            "Available"
+        } else {
+            "Not connected"
+        };
+        canvas.draw_text(
+            status,
+            nx,
+            ry + row_h * 0.5 - 1.0 * scale,
+            nw,
+            row_h * 0.5,
+            font,
+            8.4 * scale,
+            false,
+            if key_taken {
+                palette.danger
+            } else if is_default {
+                sky
+            } else {
+                palette.text_muted
+            },
+            TextAlign::Left,
+        );
+        if d.active && !is_default {
+            push_hit(hits, lx, ry, row_w, row_h, HitAction::PickOutputId(d.id.clone()));
+        }
     }
 }

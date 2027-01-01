@@ -1,4 +1,4 @@
-## Iridio v1.0.3
+## Iridio v1.0.4
 
 Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**, **Detachable & Top-Bar-Dockable Taskbar**, **Live Wallpapers** and **Desktop Utility Suite** built in pure Rust + Win32 + Direct2D/DirectWrite.
 
@@ -6,9 +6,9 @@ Fast, ultra-low-RAM native **desktop layer for Windows 11**: **Dynamic Island**,
 
 ---
 
-### What's New in v1.0.3
+### What's New in v1.0.4
 
-Thirty-three changes since v0.7.0, one version step each (the patch number rolls over after 9):
+Thirty-four changes since v0.7.0, one version step each (the patch number rolls over after 9):
 
 - **0.7.1 · Fix:** clicked agent, call and notification windows come to the front.
 - **0.7.2 · Manual alarms** in the island Timer tab.
@@ -47,6 +47,7 @@ The last five ship together in one commit:
 - **1.0.1 · Background Apps stays open** after a click on a tray-only app, so its own menu can be used; it still closes when an app window comes forward.
 - **1.0.2 · Fix:** Iridio stays open when a laptop switches to battery: a display that goes away no longer ends the app, and Iridio keeps off the discrete GPU. Hovering an app in Background Apps shows its tray status line.
 - **1.0.3 · Live wallpaper memory:** about half the memory while a shader scene runs on a laptop with an external monitor, and the memory is given back when the wallpaper is switched off.
+- **1.0.4 · Bluetooth and Sound in Controls** — the Bluetooth tile opens the device list (battery, Connect / Disconnect) inside the tab and replaces the separate Bluetooth tab; the Sound tile opens the output list, where a click sets the default output and each output can get its own global key.
 - **Releases:** a push to `main` with a new version in `Cargo.toml` now builds and publishes that release (and its tag) automatically.
 
 ### Previous Highlights (v0.7.0)

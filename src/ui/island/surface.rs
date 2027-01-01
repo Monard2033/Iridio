@@ -16,7 +16,7 @@ use super::tabs_primary::{
     render_tab_music, render_tab_notifications, render_tab_timer,
 };
 use super::tabs_secondary::{
-    render_tab_agents, render_tab_bluetooth, render_tab_downloads, render_tab_mixer, render_tab_scratchpad,
+    render_tab_agents, render_tab_downloads, render_tab_mixer, render_tab_scratchpad,
     render_tab_system, render_tab_tools,
 };
 use super::{
@@ -106,6 +106,10 @@ pub fn draw_island_preview(
         agents_offset: 0,
         mixer_offset: 0,
         bt_offset: 0,
+        bt_panel: false,
+        sound_panel: None,
+        out_capture: None,
+        out_offset: 0,
         output_picker: None,
         downloads_offset: 0,
         vpn_offset: 0,
@@ -2218,6 +2222,11 @@ fn render_expanded_content(
             palette,
             font,
             view.vpn_offset,
+            view.bt_panel,
+            view.bt_offset,
+            view.sound_panel,
+            view.out_capture,
+            view.out_offset,
             hover_pos,
             &mut hits,
         ),
@@ -2299,20 +2308,6 @@ fn render_expanded_content(
         IslandTab::Calendar => super::tabs_calendar::render_tab_calendar(
             canvas, bx, by, bw, bh, scale, palette, font, view, hover_pos, &mut hits,
         ),
-        IslandTab::Bluetooth => render_tab_bluetooth(
-            canvas,
-            bx,
-            by,
-            bw,
-            bh,
-            scale,
-            state,
-            palette,
-            font,
-            view.bt_offset,
-            hover_pos,
-            &mut hits,
-        ),
         IslandTab::Mixer => render_tab_mixer(
             canvas,
             bx,
@@ -2363,7 +2358,6 @@ fn tab_icon(tab: IslandTab) -> IconId {
         IslandTab::Scratchpad => IconId::Note,
         IslandTab::Agents => IconId::Sparkles,
         IslandTab::Mixer => IconId::Sliders,
-        IslandTab::Bluetooth => IconId::Bluetooth,
         IslandTab::Downloads => IconId::Download,
         IslandTab::Tools => IconId::Apps,
     }
@@ -3119,6 +3113,10 @@ mod tests {
                 agents_offset: 0,
                 mixer_offset: 0,
                 bt_offset: 0,
+                bt_panel: false,
+                sound_panel: None,
+                out_capture: None,
+                out_offset: 0,
                 output_picker: None,
                 downloads_offset: 0,
                 vpn_offset: 0,

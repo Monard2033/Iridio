@@ -3,7 +3,7 @@ use std::cell::Cell;
 use crate::config::{
     AppConfig, ClipboardViewMode, MusicBackgroundStyle, MusicProgressStyle, VisualizerStyle,
 };
-use crate::state::{ClipboardItem, IslandTab, NotificationItem, TimerMode};
+use crate::state::{ClipboardItem, NotificationItem, TimerMode};
 use crate::theme::{Rgba, SurfacePalette};
 use crate::ui::icons::{self, IconId};
 use crate::win32::d2d::{Canvas, TextAlign};
@@ -1447,6 +1447,11 @@ pub(super) fn render_tab_controls(
     palette: &SurfacePalette,
     font: &str,
     vpn_offset: usize,
+    bt_panel: bool,
+    bt_offset: usize,
+    sound_panel: Option<&[super::SoundRow]>,
+    out_capture: Option<&str>,
+    out_offset: usize,
     hover_pos: Option<(f32, f32)>,
     hits: &mut Option<&mut Vec<HitRegion>>,
 ) {
@@ -1732,9 +1737,47 @@ pub(super) fn render_tab_controls(
         HitAction::VerticalMasterVolumeBar,
     );
 
-    // Right: CSS Grid 3x2 — VPN card (`grid-column: span 2`) + Dark mode, Mic, Sound, Battery
+    // Right: CSS Grid 3x2 — VPN card (`grid-column: span 2`) + Dark mode, Mic, Sound, Bluetooth
     let tile_r = 13.0 * scale;
 
+    if bt_panel {
+        // The Bluetooth device list takes the whole grid while it is open.
+        let a = layout.rect(vpn_node);
+        let b = layout.rect(tile_nodes[3]);
+        super::tabs_secondary::render_bt_mini_panel(
+            canvas,
+            a.x,
+            a.y,
+            b.x + b.w - a.x,
+            b.y + b.h - a.y,
+            scale,
+            state,
+            palette,
+            font,
+            bt_offset,
+            hover_pos,
+            hits,
+        );
+    } else if let Some(rows) = sound_panel {
+        let a = layout.rect(vpn_node);
+        let b = layout.rect(tile_nodes[3]);
+        super::tabs_secondary::render_sound_mini_panel(
+            canvas,
+            a.x,
+            a.y,
+            b.x + b.w - a.x,
+            b.y + b.h - a.y,
+            scale,
+            state,
+            palette,
+            font,
+            rows,
+            out_capture,
+            out_offset,
+            hover_pos,
+            hits,
+        );
+    } else {
     // 2-column-wide Windows-analog VPN card (Row 0, Cols 0-1)
     {
         let vr = layout.rect(vpn_node);
@@ -2046,15 +2089,21 @@ pub(super) fn render_tab_controls(
         }
     }
 
-    let bat_sub = if !state.stats.has_battery || state.stats.battery_charging {
-        "Plugged in".to_string()
-    } else {
-        "On battery".to_string()
-    };
-    let bat_title = if state.stats.has_battery {
-        format!("{}%", state.stats.battery_percent.round() as u32)
-    } else {
-        "AC Power".to_string()
+    let bt = &state.bluetooth;
+    let bt_on = bt.radio_on.unwrap_or(false);
+    let bt_connected: Vec<&crate::state::BtDevice> =
+        bt.devices.iter().filter(|d| d.connected).collect();
+    let bt_sub = match bt.radio_on {
+        None => "Unavailable".to_string(),
+        Some(false) => "Off".to_string(),
+        Some(true) => match bt_connected.as_slice() {
+            [] => "On".to_string(),
+            [d] => match d.battery {
+                Some(b) => format!("{} · {b}%", d.name),
+                None => d.name.clone(),
+            },
+            many => format!("{} connected", many.len()),
+        },
     };
 
     let win_light = crate::services::quick_tools::is_windows_light_theme();
@@ -2111,20 +2160,24 @@ pub(super) fn render_tab_controls(
             if state.audio.master_muted {
                 "Muted".into()
             } else {
-                "On".into()
+                state
+                    .audio_output_name
+                    .as_deref()
+                    .map(crate::services::audio_output::short_output_label)
+                    .unwrap_or_else(|| "On".into())
             },
             !state.audio.master_muted,
             Rgba::from_hex(0x0EA5E9),
-            HitAction::ToggleMasterMute,
+            HitAction::SoundPanel(true),
         ),
         (
             tile_nodes[3],
-            IconId::Battery,
-            &bat_title,
-            bat_sub,
-            !state.stats.has_battery || state.stats.battery_charging,
-            Rgba::from_hex(0x22C55E),
-            HitAction::SelectTab(IslandTab::System),
+            IconId::Bluetooth,
+            "Bluetooth",
+            bt_sub,
+            bt_on,
+            Rgba::from_hex(0x3B82F6),
+            HitAction::BtPanel(true),
         ),
     ];
 
@@ -2201,6 +2254,7 @@ pub(super) fn render_tab_controls(
         );
 
         push_hit(hits, tx, ty, tile_w, tile_h, action);
+    }
     }
 
     // Bottom: Full-width One UI 7 Power Profile segmented pill (Battery | Balanced | Performance)
@@ -5868,6 +5922,10 @@ mod tests {
                 agents_offset: 0,
                 mixer_offset: 0,
                 bt_offset: 0,
+                bt_panel: false,
+                sound_panel: None,
+                out_capture: None,
+                out_offset: 0,
                 output_picker: None,
                 downloads_offset: 0,
                 vpn_offset: 0,
@@ -5949,6 +6007,10 @@ mod tests {
                 agents_offset: 0,
                 mixer_offset: 0,
                 bt_offset: 0,
+                bt_panel: false,
+                sound_panel: None,
+                out_capture: None,
+                out_offset: 0,
                 output_picker: None,
                 downloads_offset: 0,
                 vpn_offset: 0,

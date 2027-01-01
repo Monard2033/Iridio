@@ -251,6 +251,8 @@ enum HostEvent {
     TrayOpenSettings,
     TrayContextMenu,
     Hotkey(HotkeyAction),
+    /// A sound-output key: index in `config.output_hotkeys`.
+    OutputHotkey(usize),
     Shutdown,
 }
 
@@ -404,7 +406,16 @@ unsafe extern "system" fn host_wnd_proc(
             return LRESULT(0);
         }
         WM_HOTKEY => {
-            if let Some(action) = HotkeyAction::from_id(wparam.0 as i32) {
+            let id = wparam.0 as i32;
+            if id >= crate::win32::hotkeys::HOTKEY_OUTPUT_BASE {
+                if !ptr.is_null() {
+                    if let Ok(mut q) = (*ptr).try_borrow_mut() {
+                        q.push(HostEvent::OutputHotkey(
+                            (id - crate::win32::hotkeys::HOTKEY_OUTPUT_BASE) as usize,
+                        ));
+                    }
+                }
+            } else if let Some(action) = HotkeyAction::from_id(id) {
                 if !ptr.is_null() {
                     if let Ok(mut q) = (*ptr).try_borrow_mut() {
                         q.push(HostEvent::Hotkey(action));
@@ -555,6 +566,37 @@ fn set_taskbar_position(state: &AppState, pos: TaskbarPosition, smoke_mode: bool
         if !smoke_mode {
             let _ = cfg.save();
         }
+    }
+}
+
+/// A sound-output key was pressed: make its output the default.
+fn switch_output_by_hotkey(i: usize, state: &AppState) {
+    use crate::services::audio_output;
+    let Some(hk) = state
+        .lock()
+        .ok()
+        .and_then(|s| s.config.output_hotkeys.get(i).cloned())
+    else {
+        return;
+    };
+    let connected = audio_output::list_outputs().iter().any(|o| o.id == hk.id);
+    let ok = connected && audio_output::set_default_output(&hk.id);
+    let label = audio_output::short_output_label(&hk.name);
+    if let Ok(mut s) = state.lock() {
+        if ok {
+            s.audio_output_name = Some(hk.name.clone());
+        }
+        s.push_notice(
+            "Sound output",
+            if ok {
+                label
+            } else {
+                format!("{label} · not connected")
+            },
+            None,
+            crate::state::NoticeKind::Volume,
+        );
+        s.dirty_island = true;
     }
 }
 
@@ -833,6 +875,14 @@ fn run_app() -> windows::core::Result<()> {
     }
     let _tray_icon = TrayIcon::new(host_hwnd, WM_TRAY_ICON).ok();
     let _hotkey_guard = HotkeyGuard::register(host_hwnd);
+    crate::win32::hotkeys::set_host(host_hwnd);
+    if !smoke_mode {
+        let keys: Vec<(u32, u32)> = state
+            .lock()
+            .map(|s| s.config.output_hotkeys.iter().map(|k| (k.mods, k.vk)).collect())
+            .unwrap_or_default();
+        crate::win32::hotkeys::apply_output_hotkeys(&keys);
+    }
     let mut win_taskbar_guard = WindowsTaskbarGuard::new();
     if !smoke_mode && initial_replace_win_taskbar {
         win_taskbar_guard.set_hidden(true);
@@ -961,6 +1011,7 @@ fn run_app() -> windows::core::Result<()> {
                         smoke_mode,
                     );
                 }
+                HostEvent::OutputHotkey(i) => switch_output_by_hotkey(i, &state),
                 HostEvent::Shutdown => {
                     if let Ok(mut s) = state.lock() {
                         s.request_quit = true;

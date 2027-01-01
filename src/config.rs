@@ -684,6 +684,19 @@ impl TaskbarAppsMode {
     }
 }
 
+/// A global key that makes one sound output the default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct OutputHotkey {
+    /// Windows endpoint id of the output.
+    pub id: String,
+    /// Its name when the key was set (shown while it is not connected).
+    pub name: String,
+    /// MOD_ALT 1, MOD_CONTROL 2, MOD_SHIFT 4, MOD_WIN 8.
+    pub mods: u32,
+    pub vk: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -801,6 +814,9 @@ pub struct AppConfig {
     pub dnd_active: bool,
     pub eye_care_enabled: bool,
     pub eye_care_interval_min: u32,
+
+    /// Keys that switch the default sound output (Controls → Sound).
+    pub output_hotkeys: Vec<OutputHotkey>,
 
     // --- Live wallpaper ---
     /// Animated scene drawn behind the desktop icons.
@@ -920,6 +936,7 @@ impl Default for AppConfig {
             dnd_active: false,
             eye_care_enabled: false,
             eye_care_interval_min: 20,
+            output_hotkeys: Vec::new(),
             live_wallpaper_enabled: false,
             live_wallpaper_scene: LiveScene::Aurora,
             live_wallpaper_fps: 15,
