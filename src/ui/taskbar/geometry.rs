@@ -388,7 +388,9 @@ pub(super) fn compute_window_geometry(
             } else {
                 0
             };
-            let margin_y = if is_split { 1 } else { 0 };
+            // Flush with the screen edge: a 1 px offset left a strip of
+            // wallpaper above the bar.
+            let margin_y = 0;
             let w = (primary.width() - margin_x * 2).max(480) as u32;
             let bar_h = dyn_bar_h.max(custom_h);
             let h = (bar_h + expanded_margin).ceil() as u32;

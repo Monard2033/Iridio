@@ -217,7 +217,14 @@ pub(super) fn render_island_surface(
     let height_expand_t = ((h - 44.0 * scale) / (20.0 * scale)).clamp(0.0, 1.0);
     let shape_t = o.max(height_expand_t).clamp(0.0, 1.0);
     let corner_r = lerp_f32(slim_r, expanded_r, shape_t);
-    let shoulder_r = lerp_f32(6.0 * scale, 13.0 * scale, shape_t);
+    let shoulder_r = cutout_shoulder_r(h, scale, o);
+    // Full top bar: its wings touch the Island's sides, so the Island's
+    // shadow and border start only below the bar's bottom edge.
+    let join_clip_y = (cfg.shape == IslandShape::Cutout
+        && cfg.taskbar_enabled
+        && cfg.taskbar_position == crate::config::TaskbarPosition::Top
+        && cfg.taskbar_layout == crate::config::TaskbarLayout::Full)
+        .then(|| y + cfg.taskbar_horizontal_height.clamp(35, 60) as f32 * scale);
     let hairline = (0.75 * scale).max(0.5);
     let notice_pulse = if !view.stealth_mode {
         state.active_notice.as_ref().map(|notice| {
@@ -263,6 +270,9 @@ pub(super) fn render_island_surface(
                     );
                 }
             }
+            if let Some(cy) = join_clip_y {
+                canvas.push_clip(x - 16.0 * scale, cy, w + 32.0 * scale, h + 16.0 * scale);
+            }
             canvas.fill_cutout_path(
                 x - 2.0 * scale,
                 y,
@@ -274,6 +284,28 @@ pub(super) fn render_island_surface(
                 Rgba::new(0.0, 0.0, 0.0, 0.22),
                 None,
             );
+            if join_clip_y.is_some() {
+                canvas.pop_clip();
+            }
+            // The shadow follows the fillet instead of starting at a square
+            // corner under the bar.
+            if let Some(bar_y) = join_clip_y {
+                let (left, _) = join_fillet_points(
+                    x - 2.0 * scale + shoulder_r,
+                    bar_y,
+                    y + h + 3.0 * scale,
+                    corner_r + 2.0 * scale,
+                    scale,
+                );
+                if left.len() >= 3 {
+                    let mid = x + w * 0.5;
+                    let right: Vec<(f32, f32)> =
+                        left.iter().map(|&(px, py)| (2.0 * mid - px, py)).collect();
+                    let shadow = Rgba::new(0.0, 0.0, 0.0, 0.22);
+                    canvas.fill_polygon(&left, shadow);
+                    canvas.fill_polygon(&right, shadow);
+                }
+            }
             canvas.fill_cutout_path(
                 x,
                 y,
@@ -285,6 +317,24 @@ pub(super) fn render_island_surface(
                 palette.bg,
                 None,
             );
+            // Curved fillets where the bar's bottom edge meets the Island's
+            // sides, like the shoulder flares at the screen edge.
+            if let Some(bar_y) = join_clip_y {
+                let (mut left, _) =
+                    join_fillet_points(x + shoulder_r, bar_y, y + h, corner_r, scale);
+                if left.len() >= 3 {
+                    // Reach 1 px into the bar so the bar's own bottom border
+                    // line does not run straight across the top of the fillet.
+                    let lift = scale.max(1.0);
+                    left[0].1 -= lift;
+                    left[1].1 -= lift;
+                    let mid = x + w * 0.5;
+                    let right: Vec<(f32, f32)> =
+                        left.iter().map(|&(px, py)| (2.0 * mid - px, py)).collect();
+                    canvas.fill_polygon(&left, palette.bg);
+                    canvas.fill_polygon(&right, palette.bg);
+                }
+            }
         }
         IslandShape::Island => {
             if let Some((col, phase)) = notice_pulse {
@@ -513,6 +563,18 @@ pub(super) fn render_island_surface(
     // 5. Outer border stroke + top specular rim cleanly framing clipped content
     match cfg.shape {
         IslandShape::Cutout => {
+            // With a joined top bar the border runs along the fillet arc and
+            // continues on the Island's side only below the tangent point.
+            let fillet = join_clip_y
+                .map(|bar_y| join_fillet_points(x + shoulder_r, bar_y, y + h, corner_r, scale))
+                .filter(|(pts, _)| pts.len() >= 3);
+            if let Some(cy) = join_clip_y {
+                let from_y = fillet
+                    .as_ref()
+                    .map(|(pts, arc_at)| pts[*arc_at].1)
+                    .unwrap_or(cy);
+                canvas.push_clip(x - 16.0 * scale, from_y, w + 32.0 * scale, h + 16.0 * scale);
+            }
             canvas.fill_cutout_path(
                 x,
                 y,
@@ -524,6 +586,18 @@ pub(super) fn render_island_surface(
                 Rgba::TRANSPARENT,
                 Some((border_w, border_col)),
             );
+            if join_clip_y.is_some() {
+                canvas.pop_clip();
+            }
+            if let Some((pts, arc_at)) = fillet {
+                let mut arc: Vec<(f32, f32)> = pts[arc_at..].to_vec();
+                arc.push(pts[0]);
+                let mid = x + w * 0.5;
+                let mirrored: Vec<(f32, f32)> =
+                    arc.iter().map(|&(px, py)| (2.0 * mid - px, py)).collect();
+                canvas.stroke_polyline(&arc, border_w, border_col, false);
+                canvas.stroke_polyline(&mirrored, border_w, border_col, false);
+            }
         }
         IslandShape::Island => {
             canvas.stroke_rounded_rect(x, y, w, h, corner_r, corner_r, border_w, border_col);
@@ -2907,6 +2981,81 @@ fn draw_pet(
         0.9 * scale,
         ear_inner,
     );
+}
+
+/// Radius of the Cutout Island's top shoulder flares, in physical pixels.
+/// The body is inset by this much on each side.
+pub(super) fn cutout_shoulder_r(h: f32, scale: f32, openness: f32) -> f32 {
+    let height_expand_t = ((h - 44.0 * scale) / (20.0 * scale)).clamp(0.0, 1.0);
+    let shape_t = openness.max(0.0).max(height_expand_t).clamp(0.0, 1.0);
+    lerp_f32(6.0 * scale, 13.0 * scale, shape_t)
+}
+
+/// Outline of the concave fillet that joins a top bar's bottom edge (`bar_y`)
+/// to the Island's left side. `xb` is the Island body's left edge, `bottom`
+/// its bottom edge and `corner_r` its bottom corner radius. The fillet is
+/// tangent to the bar's edge and to the Island's side or corner arc.
+/// Empty when the Island does not reach far enough below the bar.
+/// Also returns the index of the tangent point: from there to the end (and
+/// back to point 0) the outline is the fillet arc itself.
+fn join_fillet_points(
+    xb: f32,
+    bar_y: f32,
+    bottom: f32,
+    corner_r: f32,
+    scale: f32,
+) -> (Vec<(f32, f32)>, usize) {
+    let ov = bottom - bar_y;
+    if ov < 2.0 * scale {
+        return (Vec::new(), 0);
+    }
+    let r = corner_r.max(0.0);
+    // Same radius as the Island's corner, so the bar flows into the Island
+    // through an even S-curve (about 20 px wide at rest) instead of a kink.
+    let mut f = r.clamp(6.0 * scale, 16.0 * scale);
+    if ov >= 2.0 * r {
+        f = f.min(ov - r);
+    }
+    let c1 = (xb + r, bottom - r);
+    // (fillet centre x, where the bar edge meets the Island, tangent point)
+    let (cx, xi, p) = if f <= ov - r {
+        // The Island's side is still straight at this height.
+        (xb - f, xb, (xb, bar_y + f))
+    } else {
+        let dy = r + f - ov;
+        let dx = ((r + f) * (r + f) - dy * dy).max(0.0).sqrt();
+        let cx = c1.0 - dx;
+        let c2 = (cx, bar_y + f);
+        let t = f / (r + f);
+        let p = (c2.0 + (c1.0 - c2.0) * t, c2.1 + (c1.1 - c2.1) * t);
+        let off = bar_y - c1.1;
+        let xi = c1.0 - (r * r - off * off).max(0.0).sqrt();
+        (cx, xi, p)
+    };
+    let c2 = (cx, bar_y + f);
+    const STEPS: usize = 8;
+    let mut pts = Vec::with_capacity(STEPS * 2 + 4);
+    pts.push((cx, bar_y));
+    pts.push((xi, bar_y));
+    if r > 0.01 && f > ov - r {
+        // Down the Island's corner arc from the bar edge to the tangent point.
+        let a0 = (bar_y - c1.1).atan2(c1.0 - xi);
+        let a1 = (p.1 - c1.1).atan2(c1.0 - p.0);
+        for i in 1..STEPS {
+            let a = a0 + (a1 - a0) * i as f32 / STEPS as f32;
+            pts.push((c1.0 - r * a.cos(), c1.1 + r * a.sin()));
+        }
+    }
+    let arc_at = pts.len();
+    pts.push(p);
+    // Back up the fillet arc to the bar edge.
+    let b0 = (p.1 - c2.1).atan2(p.0 - c2.0);
+    let b1 = -std::f32::consts::FRAC_PI_2;
+    for i in 1..STEPS {
+        let b = b0 + (b1 - b0) * i as f32 / STEPS as f32;
+        pts.push((c2.0 + f * b.cos(), c2.1 + f * b.sin()));
+    }
+    (pts, arc_at)
 }
 
 #[cfg(test)]

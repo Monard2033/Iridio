@@ -2811,12 +2811,19 @@ impl IslandInner {
 
         // Publish the live Island width every animation frame so the Split Top
         // Taskbar gap follows the spring smoothly instead of jumping in 18px steps.
-        let uses_split_gap = cfg.taskbar_enabled
-            && cfg.taskbar_position == TaskbarPosition::Top
-            && cfg.taskbar_layout == TaskbarLayout::Split;
+        // The Full layout joins its wings to the Island's body, which is
+        // narrower than the window shape by the two shoulder flares.
+        let uses_split_gap = cfg.taskbar_enabled && cfg.taskbar_position == TaskbarPosition::Top;
         if uses_split_gap {
             let live_gap_w = if !cfg.island_enabled {
                 0.0
+            } else if cfg.taskbar_layout == TaskbarLayout::Full && cfg.shape == IslandShape::Cutout {
+                let sr = surface::cutout_shoulder_r(
+                    self.cur_h.value.max(6.0),
+                    dpi_scale,
+                    self.openness.value,
+                );
+                (self.cur_w.value - 2.0 * sr).max(1.0)
             } else {
                 self.cur_w.value
             };

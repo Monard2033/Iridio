@@ -49,6 +49,15 @@ pub(super) fn draw_top_bar(
     let radius = bar_corner_radius(cfg, bar.h * 0.5);
     let s = taskbar_res_scale();
     let is_split = cfg.taskbar_layout == TaskbarLayout::Split && bar.w >= 860.0;
+    // Full layout with a Cutout Island: the bar is drawn as two wings that
+    // touch the Island's sides, so bar and Island read as one shape instead
+    // of a flat bar behind the Island.
+    let joined = cfg.taskbar_layout == TaskbarLayout::Full
+        && cfg.island_enabled
+        && cfg.shape == IslandShape::Cutout
+        && island_w > 1.0
+        && bar.w >= 860.0;
+    let winged = is_split || joined;
     let border_col = if snap_preview.is_some() {
         p.accent
     } else if is_split {
@@ -57,8 +66,12 @@ pub(super) fn draw_top_bar(
         p.ink(0.16)
     };
 
-    let (left_wing, right_wing) = if is_split {
-        let gap_w = if cfg.island_enabled {
+    let (left_wing, right_wing) = if winged {
+        let gap_w = if joined {
+            // `island_w` is the Island's body width here; 1 px of overlap on
+            // each side hides the seam.
+            (island_w - 2.0 * s).clamp(0.0, (bar.w - 220.0 * s).max(160.0 * s))
+        } else if cfg.island_enabled {
             let base = if island_w > 1.0 {
                 island_w + 24.0 * s
             } else {
@@ -79,8 +92,25 @@ pub(super) fn draw_top_bar(
         let lw = RectF::new(bar.x, bar.y, lw_w, bar.h);
         let rw = RectF::new(rw_x, bar.y, rw_w, bar.h);
         let pill_r = (10.0 * s).min(bar.h * 0.5);
+        let sh_r = (8.0 * s).min(bar.h * 0.3);
+        let (lay_l, lay_r) = (lw, rw);
+        // Joined wings run off the screen edges and under the Island, so
+        // they show no corners of their own: the Island draws the curved
+        // fillet between the bar's bottom edge and its own side.
+        let (lw, rw) = if joined {
+            let (out, inn) = if cfg.taskbar_style == IslandShape::Cutout {
+                (sh_r + pill_r, sh_r + pill_r)
+            } else {
+                (pill_r, pill_r)
+            };
+            (
+                RectF::new(lw.x - out, lw.y, lw.w + out + inn, lw.h),
+                RectF::new(rw.x - inn, rw.y, rw.w + inn + out, rw.h),
+            )
+        } else {
+            (lw, rw)
+        };
         if cfg.taskbar_style == IslandShape::Cutout {
-            let sh_r = (8.0 * s).min(bar.h * 0.3);
             c.fill_cutout_path(
                 lw.x,
                 lw.y,
@@ -129,16 +159,16 @@ pub(super) fn draw_top_bar(
         }
         // Reserved strip below the Top Bar (bar + split margin + island overhang) is computed in taskbar/mod.rs
         regions.push(HitRegion {
-            rect: lw,
+            rect: lay_l,
             target: HitTarget::Background,
             tooltip: None,
         });
         regions.push(HitRegion {
-            rect: rw,
+            rect: lay_r,
             target: HitTarget::Background,
             tooltip: None,
         });
-        (lw, rw)
+        (lay_l, lay_r)
     } else {
         // Full continuous flush Top Bar spanning left-to-right with 1px crisp bottom hairline
         draw_bar_shell(c, cfg, p, bar, radius, CutoutEdge::Top, border_col);
@@ -193,7 +223,7 @@ pub(super) fn draw_top_bar(
             0.0
         }
         + 40.0;
-    let max_app_right = if is_split {
+    let max_app_right = if winged {
         left_wing.x + left_wing.w - 14.0
     } else if cfg.island_enabled
         && cfg.island_alignment == IslandAlignment::Center
@@ -291,7 +321,7 @@ pub(super) fn draw_top_bar(
         });
         rx = strip.x - 8.0;
     }
-    let min_right_x = if is_split {
+    let min_right_x = if winged {
         right_wing.x + 12.0
     } else if cfg.island_enabled
         && cfg.island_alignment == IslandAlignment::Center

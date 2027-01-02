@@ -3015,12 +3015,7 @@ unsafe extern "system" fn taskbar_wndproc(
 fn top_reserved_thickness(cfg: &AppConfig, dpi_s: f32) -> i32 {
     let hh_logical = horiz_bar_h(cfg);
     let hh = (hh_logical * dpi_s).max(1.0);
-    let split_margin = if cfg.taskbar_layout == TaskbarLayout::Split {
-        dpi_s
-    } else {
-        0.0
-    };
-    let bar_bottom = hh + split_margin;
+    let bar_bottom = hh;
     let total = if cfg.island_enabled {
         let island_top_off = if cfg.shape == crate::config::IslandShape::Island {
             (cfg.distance_from_top.max(0) as f32) * dpi_s
@@ -3905,8 +3900,8 @@ mod stable_order_tests {
         cfg.shape = crate::config::IslandShape::Cutout;
         assert_eq!(top_reserved_thickness(&cfg, 1.0), 48);
 
-        // Island disabled reserves only bar + split margin
+        // Island disabled reserves only the bar (it sits flush at the top)
         cfg.island_enabled = false;
-        assert_eq!(top_reserved_thickness(&cfg, 1.0), 41);
+        assert_eq!(top_reserved_thickness(&cfg, 1.0), 40);
     }
 }
